@@ -124,6 +124,51 @@ class TestABuiltServerIsFurnished:
         served = {getattr(route, "path", None) for route in built._custom_starlette_routes}
         assert {"/api/healthz", "/api/connect", "/api/stop"} <= served
 
+    def test_the_built_server_guards_those_routes_without_the_middleware(self, built):
+        """The protection ManagementRouteSecurityMiddleware gives the module
+        server travels with the routes, not with the one server that adds the
+        middleware. A built server mounts these routes bare (its
+        `streamable_http_app` is the plain SDK one), so the handlers enforce
+        the check themselves: a non-local peer is turned away, exactly as the
+        middleware turns one away on the module server.
+        """
+        from starlette.testclient import TestClient
+
+        app = built.streamable_http_app()
+
+        # A local Host header, so what turns the remote request away is the TCP
+        # peer check — the one a client cannot forge — not the Host header.
+        remote = TestClient(
+            app, base_url="http://127.0.0.1", client=("203.0.113.9", 54321)
+        )
+        # The module server's verifier: with none, connect and stop are
+        # refused outright (a token is needed in every mode); with one, the
+        # remote peer is turned away even with the right token.
+        from jupyter_mcp_server import server
+        from jupyter_mcp_server.server import CodeSandboxTokenVerifier
+
+        kept = server.mcp._token_verifier
+        server.mcp._token_verifier = None
+        try:
+            assert remote.request("DELETE", "/api/stop").status_code == 403
+            assert remote.request("PUT", "/api/connect", json={}).status_code == 403
+
+            server.mcp._token_verifier = CodeSandboxTokenVerifier("t")
+            bearer = {"Authorization": "Bearer t"}
+            assert remote.request("DELETE", "/api/stop", headers=bearer).status_code == 421
+            assert (
+                remote.request("PUT", "/api/connect", json={}, headers=bearer).status_code
+                == 421
+            )
+        finally:
+            server.mcp._token_verifier = kept
+
+        # healthz stays open and says only that the server is up.
+        local = TestClient(
+            app, base_url="http://127.0.0.1", client=("127.0.0.1", 12345)
+        )
+        assert local.get("/api/healthz").json() == {"status": "healthy"}
+
     def test_what_the_built_server_already_had_is_not_replaced(self):
         """An extension that put its own `capabilities://` on the server it
         was handed meant that one."""

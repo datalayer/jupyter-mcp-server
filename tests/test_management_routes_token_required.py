@@ -127,3 +127,51 @@ def test_right_token_does_not_bypass_local_peer_and_host(monkeypatch, route):
     monkeypatch.setattr(mcp, "_token_verifier", CodeSandboxTokenVerifier(TOKEN))
     assert _call(_client(peer="203.0.113.5"), route, TOKEN).status_code == HTTPStatus.MISDIRECTED_REQUEST
     assert _call(_client(host="attacker.example"), route, TOKEN).status_code == HTTPStatus.MISDIRECTED_REQUEST
+
+
+# Under a path prefix (GHSA-8xmr-9rx3-x94g): an app mounted at /prefix, or
+# served with a root_path, sees /prefix/api/connect while the router still
+# dispatches /api/connect. The checks classify the route path, so the prefix
+# skips none of them.
+
+def _prefixed_client(peer="127.0.0.1", host="localhost", mount=True):
+    from starlette.applications import Starlette
+    from starlette.routing import Mount
+
+    if mount:
+        app = Starlette(routes=[Mount("/prefix", app=mcp.streamable_http_app())])
+        return TestClient(app, base_url=f"http://{host}", client=(peer, 50000), raise_server_exceptions=False)
+    return TestClient(
+        mcp.streamable_http_app(),
+        base_url=f"http://{host}",
+        client=(peer, 50000),
+        root_path="/prefix",
+        raise_server_exceptions=False,
+    )
+
+
+@pytest.mark.parametrize("mount", [True, False], ids=["mount", "root_path"])
+@pytest.mark.parametrize("route", ["connect", "stop"])
+def test_a_prefix_does_not_skip_the_checks(monkeypatch, mount, route):
+    monkeypatch.setattr(mcp, "_token_verifier", CodeSandboxTokenVerifier(TOKEN))
+    path = "/prefix/api/connect" if route == "connect" else "/prefix/api/stop"
+    method = "PUT" if route == "connect" else "DELETE"
+    body = {"json": CONNECT_BODY} if route == "connect" else {}
+
+    def call(client, token):
+        headers = {"Authorization": f"Bearer {token}"} if token else {}
+        return client.request(method, path, headers=headers, **body)
+
+    assert call(_prefixed_client(mount=mount), None).status_code == HTTPStatus.UNAUTHORIZED
+    assert call(_prefixed_client(mount=mount), WRONG).status_code == HTTPStatus.UNAUTHORIZED
+    remote = _prefixed_client(peer="203.0.113.9", host="attacker.example", mount=mount)
+    assert call(remote, TOKEN).status_code == HTTPStatus.MISDIRECTED_REQUEST
+    assert call(_prefixed_client(mount=mount), TOKEN).status_code == HTTPStatus.OK
+
+
+@pytest.mark.parametrize("mount", [True, False], ids=["mount", "root_path"])
+def test_a_prefix_does_not_skip_the_noauth_refusal(monkeypatch, mount):
+    monkeypatch.setattr(mcp, "_token_verifier", None)
+    r = _prefixed_client(mount=mount).request("PUT", "/prefix/api/connect", json=CONNECT_BODY)
+    assert r.status_code == HTTPStatus.FORBIDDEN
+    assert r.json()["error"] == "management_token_required"

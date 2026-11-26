@@ -24,6 +24,7 @@ from starlette.applications import Starlette
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.middleware.cors import CORSMiddleware
 from starlette.responses import JSONResponse
+from starlette.routing import get_route_path
 
 from jupyter_mcp_server import cell_ids
 from jupyter_mcp_server.__version__ import __version__
@@ -142,6 +143,110 @@ def _is_authenticated_management_route(path: str) -> bool:
     return path.rstrip("/") in AUTHENTICATED_MANAGEMENT_ROUTE_PATHS
 
 
+def _route_path(request: Request) -> str:
+    """The path the router matches, without the prefix the app is mounted under.
+
+    ``request.url.path`` carries the mount prefix and the ``root_path``
+    (``/prefix/api/connect``) while the router still dispatches
+    ``/api/connect``: classifying by the full path let a prefixed request
+    skip every check.
+    """
+    return get_route_path(request.scope)
+
+
+async def enforce_management_route_security(
+    request: Request, token_verifier=None, route_path: str | None = None
+):
+    """Run the management-route checks, returning a rejection or ``None``.
+
+    Factored out of :class:`ManagementRouteSecurityMiddleware` so a route
+    handler can enforce the same checks itself. The middleware is only
+    attached by :meth:`MCPServerWithCORS.streamable_http_app`; a server built
+    elsewhere — a plain ``MCPServer`` furnished with these routes by
+    :func:`jupyter_mcp_server.core_tools.furnish` — mounts them without it, so
+    the handler cannot rely on the middleware having run. ``route_path`` is
+    the route being served (the handler names its own); it defaults to the
+    path the router matches.
+    """
+    path = route_path or _route_path(request)
+
+    # /api/connect and /api/stop need a token in every mode. With no verifier
+    # (--insecure-mcp-noauth, or a server built without OAuth) there is nothing
+    # to check one against, so they are refused. The loopback checks below are
+    # a second condition, not a replacement: behind a local proxy or tunnel
+    # (nginx proxy_pass, ssh -L, kubectl port-forward) every remote client has
+    # a loopback peer and Host: localhost.
+    if token_verifier is None and _is_authenticated_management_route(path):
+        return JSONResponse(
+            {
+                "error": "management_token_required",
+                "error_description": (
+                    f"{path} requires an MCP token. Management routes "
+                    "are refused when the server runs with --insecure-mcp-noauth; "
+                    "start it with --mcp-token and send Authorization: Bearer <token>."
+                ),
+            },
+            status_code=403,
+        )
+
+    if not _is_local_hostname(request.url.hostname):
+        return JSONResponse({"error": "Invalid Host header"}, status_code=421)
+
+    if not _is_local_peer(request):
+        return JSONResponse(
+            {"error": "Request must originate from localhost"}, status_code=421
+        )
+
+    origin = request.headers.get("origin")
+    if origin:
+        origin_hostname = urlsplit(origin).hostname
+        if not _is_local_hostname(origin_hostname):
+            return JSONResponse({"error": "Invalid Origin header"}, status_code=403)
+
+    if token_verifier and _is_authenticated_management_route(path):
+        auth_header = request.headers.get("authorization", "")
+        scheme, _, token = auth_header.partition(" ")
+        if scheme.lower() != "bearer" or not token:
+            return JSONResponse(
+                {"error": "invalid_token", "error_description": "Authentication required"},
+                status_code=401,
+                headers={
+                    "WWW-Authenticate": (
+                        'Bearer error="invalid_token", '
+                        'error_description="Authentication required"'
+                    )
+                },
+            )
+
+        access_token = await token_verifier.verify_token(token)
+        if not access_token:
+            return JSONResponse(
+                {"error": "invalid_token", "error_description": "Invalid token"},
+                status_code=401,
+                headers={
+                    "WWW-Authenticate": (
+                        'Bearer error="invalid_token", ' 'error_description="Invalid token"'
+                    )
+                },
+            )
+
+    return None
+
+
+def _guard_management_route(request: Request, route_path: str):
+    """The handler-side guard for a management route.
+
+    Enforces :func:`enforce_management_route_security` using the module
+    server's token verifier (``None`` when no OAuth is configured, in which
+    case only the host/peer/origin checks apply — those are what stop the
+    unauthenticated reach these routes would otherwise allow on a built
+    server). Returns a rejection response, or ``None`` to proceed.
+    """
+    return enforce_management_route_security(
+        request, getattr(mcp, "_token_verifier", None), route_path
+    )
+
+
 class ManagementRouteSecurityMiddleware(BaseHTTPMiddleware):
     """Apply authentication and browser-origin checks to management routes."""
 
@@ -150,70 +255,14 @@ class ManagementRouteSecurityMiddleware(BaseHTTPMiddleware):
         self._token_verifier = token_verifier
 
     async def dispatch(self, request: Request, call_next):
-        if not _is_management_route(request.url.path):
+        if not _is_management_route(_route_path(request)):
             return await call_next(request)
 
-        # /api/connect and /api/stop need a token in every mode. Under
-        # --insecure-mcp-noauth there is no verifier to check one against, so
-        # they are refused. The loopback checks below are a second condition,
-        # not a replacement: behind a local proxy or tunnel (nginx proxy_pass,
-        # ssh -L, kubectl port-forward) every remote client has a loopback
-        # peer and Host: localhost.
-        if self._token_verifier is None and _is_authenticated_management_route(
-            request.url.path
-        ):
-            return JSONResponse(
-                {
-                    "error": "management_token_required",
-                    "error_description": (
-                        f"{request.url.path} requires an MCP token. Management routes "
-                        "are refused when the server runs with --insecure-mcp-noauth; "
-                        "start it with --mcp-token and send Authorization: Bearer <token>."
-                    ),
-                },
-                status_code=403,
-            )
-
-        if not _is_local_hostname(request.url.hostname):
-            return JSONResponse({"error": "Invalid Host header"}, status_code=421)
-
-        if not _is_local_peer(request):
-            return JSONResponse(
-                {"error": "Request must originate from localhost"}, status_code=421
-            )
-
-        origin = request.headers.get("origin")
-        if origin:
-            origin_hostname = urlsplit(origin).hostname
-            if not _is_local_hostname(origin_hostname):
-                return JSONResponse({"error": "Invalid Origin header"}, status_code=403)
-
-        if self._token_verifier and _is_authenticated_management_route(request.url.path):
-            auth_header = request.headers.get("authorization", "")
-            scheme, _, token = auth_header.partition(" ")
-            if scheme.lower() != "bearer" or not token:
-                return JSONResponse(
-                    {"error": "invalid_token", "error_description": "Authentication required"},
-                    status_code=401,
-                    headers={
-                        "WWW-Authenticate": (
-                            'Bearer error="invalid_token", '
-                            'error_description="Authentication required"'
-                        )
-                    },
-                )
-
-            access_token = await self._token_verifier.verify_token(token)
-            if not access_token:
-                return JSONResponse(
-                    {"error": "invalid_token", "error_description": "Invalid token"},
-                    status_code=401,
-                    headers={
-                        "WWW-Authenticate": (
-                            'Bearer error="invalid_token", ' 'error_description="Invalid token"'
-                        )
-                    },
-                )
+        rejection = await enforce_management_route_security(
+            request, self._token_verifier
+        )
+        if rejection is not None:
+            return rejection
 
         return await call_next(request)
 
@@ -652,6 +701,10 @@ def __make_execution_progress_callback(ctx: Context | None):
 async def connect(request: Request):
     """Connect to a document and a code sandbox from the Jupyter MCP Server."""
 
+    rejection = await _guard_management_route(request, "/api/connect")
+    if rejection is not None:
+        return rejection
+
     data = await request.json()
 
     # Log the received data for diagnostics
@@ -698,6 +751,10 @@ async def connect(request: Request):
 
 @mcp.custom_route("/api/stop", ["DELETE"])
 async def stop(request: Request):
+    rejection = await _guard_management_route(request, "/api/stop")
+    if rejection is not None:
+        return rejection
+
     try:
         current_notebook = notebook_manager.get_current_notebook() or "default"
         if current_notebook in notebook_manager:
