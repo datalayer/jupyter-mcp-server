@@ -64,6 +64,11 @@ export default defineConfig({
             ],
           },
           { group: "Prompts", pages: ["prompts/jupyter_cite"] },
+          { group: "Resources", pages: ["resources/capabilities_resource"] },
+          {
+            group: "Resource templates",
+            pages: ["resources/notebook", "resources/notebook-cell", "resources/notebook-cell-output"],
+          },
         ],
       },
       {

@@ -63,6 +63,20 @@ This reference documents the server's complete MCP surface — **23 tools** and 
 | --- | --- |
 | [`jupyter_cite`](/mcp/prompts/jupyter-cite/) | Like @ or # in Coding IDE or CLI, cite specific cells from specified notebook and insert them into the prompt. |
 
+## Resources
+
+| Resource | URI | Description |
+| --- | --- | --- |
+| [`capabilities_resource`](/mcp/resources/capabilities-resource/) | `capabilities://` | What this server can do, and where each answer came from. |
+
+## Resource templates
+
+| Template | URI template | Description |
+| --- | --- | --- |
+| [`notebook`](/mcp/resources/notebook/) | `notebook://{name}` | A notebook in use, as nbformat JSON. |
+| [`notebook-cell`](/mcp/resources/notebook-cell/) | `notebook://{name}/cells/{cell_id}` | One cell by its nbformat id, with its outputs listed rather than inlined. |
+| [`notebook-cell-output`](/mcp/resources/notebook-cell-output/) | `notebook://{name}/cells/{cell_id}/outputs/{index}` | One output of one cell, with its own MIME type. |
+
 ## About these docs
 
 Generated with [Sourcey](https://www.npmjs.com/package/sourcey) from an [mcp-parser](https://www.npmjs.com/package/mcp-parser) stdio snapshot of the server (`jupyter-mcp-server --transport stdio --start-new-code-sandbox false`). The snapshot, source map, and page generator are checked in under `docs/sourcey/`, and CI regenerates them on every pull request and fails on any difference, so this page cannot drift from the code.
