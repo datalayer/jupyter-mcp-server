@@ -30,10 +30,12 @@ from tornado.web import HTTPError
 
 from jupyter_mcp_server.__version__ import __version__
 from jupyter_mcp_server.identity import (
+    current_identity,
     identity_from_jupyter_user,
     reset_current_identity,
     set_current_identity,
 )
+from jupyter_mcp_server.jupyter_extension import authz
 from jupyter_mcp_server.jupyter_extension.backends.local_backend import LocalBackend
 from jupyter_mcp_server.jupyter_extension.backends.remote_backend import RemoteBackend
 from jupyter_mcp_server.jupyter_extension.context import get_server_context
@@ -371,9 +373,28 @@ class MCPSSEHandler(JupyterHandler):
                 logger.info(f"Calling tool: {tool_name}")
 
                 try:
+                    # Authenticated is not authorized: the tools act through the
+                    # server's own managers, so the request's Jupyter Authorizer
+                    # and delegated scopes are applied here, before dispatch.
+                    denied = await authz.denial_reason(
+                        self,
+                        current_identity(),
+                        authz.requirement_for_tool(tool_name, tool_arguments),
+                    )
+                    if denied:
+                        logger.warning(f"Refused tool {tool_name!r}: {denied}")
+                        result_dict = {
+                            "content": [
+                                {
+                                    "type": "text",
+                                    "text": f"Not allowed to call {tool_name}: {denied}",
+                                }
+                            ],
+                            "isError": True,
+                        }
                     # Check if this is a jupyter_mcp_tools tool
                     # Use the cached set of jupyter tool names from tools/list
-                    if tool_name in MCPSSEHandler._jupyter_tool_names:
+                    elif tool_name in MCPSSEHandler._jupyter_tool_names:
                         # Route to jupyter_mcp_tools extension via HTTP execute endpoint
                         logger.info(
                             f"Routing {tool_name} to jupyter_mcp_tools extension (recognized from cache)"
@@ -584,6 +605,14 @@ class MCPSSEHandler(JupyterHandler):
         uri = params.get("uri")
         if not isinstance(uri, str):
             return _error_response(request_id, INVALID_PARAMS, "resources/read needs a 'uri'")
+        denied = await authz.denial_reason(
+            self, current_identity(), authz.RESOURCE_READ_REQUIREMENT
+        )
+        if denied:
+            logger.warning(f"Refused resources/read of {uri!r}: {denied}")
+            return _error_response(
+                request_id, INVALID_PARAMS, f"Not allowed to read {uri}: {denied}"
+            )
         try:
             results = await mcp.read_resource(uri)
         except ResourceError as error:
@@ -767,6 +796,19 @@ class MCPToolsCallHandler(MCPHandler):
                 return
 
             logger.info(f"Executing tool: {tool_name} with args: {arguments}")
+
+            # Same authorization as the JSON-RPC tools/call branch.
+            denied = await authz.denial_reason(
+                self, current_identity(), authz.requirement_for_tool(tool_name, arguments)
+            )
+            if denied:
+                logger.warning(f"Refused tool {tool_name!r}: {denied}")
+                self.set_status(403)
+                self.set_header("Content-Type", "application/json")
+                error = f"Not allowed to call {tool_name}: {denied}"
+                self.write(json.dumps({"success": False, "error": error}))
+                self.finish()
+                return
 
             # This route is documented as a convenience form of tools/call,
             # so it must run the registered tool rather than acknowledge a
