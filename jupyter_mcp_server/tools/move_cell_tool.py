@@ -16,6 +16,7 @@ from jupyter_mcp_server.tools._base import BaseTool, ServerMode
 from jupyter_mcp_server.utils import (
     clean_notebook_outputs,
     get_notebook_model,
+    preserve_ydoc_notebook_edits,
     resolve_notebook_connection,
     resolve_notebook_path,
 )
@@ -81,24 +82,26 @@ class MoveCellTool(BaseTool):
         Returns:
             Tuple of (notebook, moved_cell_info)
         """
-        nb = await get_notebook_model(serverapp, notebook_path)
-        if nb:
-            self._validate_move(source_index, target_index, len(nb))
-            if source_index == target_index:
-                cell_source = nb.get_cell_source(source_index)
-                nb_dict = nb.as_dict()
-                cell_type = nb_dict["cells"][source_index].get("cell_type", "code")
-                return Notebook(**nb_dict), {"cell_type": cell_type, "source": cell_source}
+        async with preserve_ydoc_notebook_edits(serverapp, notebook_path) as flush_ydoc:
+            nb = await get_notebook_model(serverapp, notebook_path)
+            if nb:
+                self._validate_move(source_index, target_index, len(nb))
+                if source_index == target_index:
+                    cell_source = nb.get_cell_source(source_index)
+                    nb_dict = nb.as_dict()
+                    cell_type = nb_dict["cells"][source_index].get("cell_type", "code")
+                    return Notebook(**nb_dict), {"cell_type": cell_type, "source": cell_source}
 
-            deleted = dict(nb.delete_cell(source_index))
-            cell_type = deleted.get("cell_type", "code")
-            cell_source = deleted.get("source", "")
-            if isinstance(cell_source, list):
-                cell_source = "".join(cell_source)
-            nb.insert(target_index, deleted)
-            return Notebook(**nb.as_dict()), {"cell_type": cell_type, "source": cell_source}
-        else:
-            return await self._move_cell_file(notebook_path, source_index, target_index)
+                deleted = dict(nb.delete_cell(source_index))
+                cell_type = deleted.get("cell_type", "code")
+                cell_source = deleted.get("source", "")
+                if isinstance(cell_source, list):
+                    cell_source = "".join(cell_source)
+                nb.insert(target_index, deleted)
+                await flush_ydoc()
+                return Notebook(**nb.as_dict()), {"cell_type": cell_type, "source": cell_source}
+
+        return await self._move_cell_file(notebook_path, source_index, target_index)
 
     async def _move_cell_file(
         self,

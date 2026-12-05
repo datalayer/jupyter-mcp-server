@@ -15,6 +15,7 @@ from jupyter_mcp_server.tools._base import BaseTool, ServerMode
 from jupyter_mcp_server.utils import (
     clean_notebook_outputs,
     get_notebook_model,
+    preserve_ydoc_notebook_edits,
     resolve_notebook_connection,
     resolve_notebook_path,
 )
@@ -70,15 +71,17 @@ class DeleteCellTool(BaseTool):
         Returns:
             NotebookNode
         """
-        nb = await get_notebook_model(serverapp, notebook_path)
-        if nb:
-            self._validate_indices(cell_indices, len(nb))
+        async with preserve_ydoc_notebook_edits(serverapp, notebook_path) as flush_ydoc:
+            nb = await get_notebook_model(serverapp, notebook_path)
+            if nb:
+                self._validate_indices(cell_indices, len(nb))
 
-            cells = nb.delete_many_cells(cell_indices)
-            return cells
-        else:
-            # YDoc not available, use file operations
-            return await self._delete_cell_file(notebook_path, cell_indices)
+                cells = nb.delete_many_cells(cell_indices)
+                await flush_ydoc()
+                return cells
+
+        # YDoc not available, use file operations
+        return await self._delete_cell_file(notebook_path, cell_indices)
 
     async def _delete_cell_file(self, notebook_path: str, cell_indices: list[int]) -> list:
         """Delete cell using file operations (non-collaborative mode).
