@@ -35,11 +35,11 @@ def content_root(tmp_path):
     return tmp_path
 
 
-async def _matching(content_root, pattern):
+async def _matching(content_root, pattern, path=""):
     listing = await ListFilesTool().execute(
         mode=ServerMode.JUPYTER_SERVER,
         contents_manager=LargeFileManager(root_dir=str(content_root)),
-        path="",
+        path=path,
         max_depth=1,
         limit=0,
         pattern=pattern,
@@ -131,3 +131,21 @@ async def test_negated_class_does_not_cross_directory_boundary(content_root):
     )
 
     assert "No files matching pattern" in listing
+
+
+@pytest.mark.asyncio
+async def test_pattern_is_relative_to_the_listed_directory(content_root):
+    """``path="work"`` with ``'*.py'`` finds the .py files directly in ``work``.
+
+    The contents API reports ``work/helper.py``; since '*' stops at a '/', a pattern
+    matched against that whole path could never select anything under ``path``.
+    """
+    assert await _matching(content_root, "*.py", path="work") == ["work/helper.py"]
+    assert await _matching(content_root, "**/*.ipynb", path="work") == ["work/analysis.ipynb"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", ["work", "/work", "work/"])
+async def test_pattern_may_still_spell_out_the_listed_directory(content_root, path):
+    """A pattern that already includes the directory keeps matching, as it did."""
+    assert await _matching(content_root, "work/*.py", path=path) == ["work/helper.py"]
