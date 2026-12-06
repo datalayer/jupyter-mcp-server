@@ -25,6 +25,7 @@ from jupyter_mcp_server.utils import (
     execute_cell_with_forced_sync,
     execute_via_execution_stack,
     execute_via_execution_stack_http,
+    flush_jupyter_ydoc_room,
     get_current_notebook_context,
     get_jupyter_ydoc,
     resolve_notebook_connection,
@@ -349,6 +350,8 @@ class ExecuteCellTool(BaseTool):
                     return []
 
                 document_id = f"json:notebook:{file_id}"
+                raw_outputs: list[dict] = []
+                execution_count_out: list[int] = []
 
                 # Execute with RTC metadata - outputs will sync automatically
                 try:
@@ -359,6 +362,8 @@ class ExecuteCellTool(BaseTool):
                         document_id=document_id,
                         cell_id=cell_id,
                         timeout=timeout_seconds,
+                        raw_outputs=raw_outputs,
+                        execution_count_out=execution_count_out,
                         progress_callback=progress_callback,
                         progress_interval=progress_interval,
                     )
@@ -374,6 +379,8 @@ class ExecuteCellTool(BaseTool):
                             notebook_manager,
                             notebook_name=notebook_name,
                         )
+                        raw_outputs = []
+                        execution_count_out = []
                         outputs = await execute_via_execution_stack(
                             serverapp=serverapp,
                             kernel_id=kernel_id,
@@ -381,11 +388,25 @@ class ExecuteCellTool(BaseTool):
                             document_id=document_id,
                             cell_id=cell_id,
                             timeout=timeout_seconds,
+                            raw_outputs=raw_outputs,
+                            execution_count_out=execution_count_out,
                             progress_callback=progress_callback,
                             progress_interval=progress_interval,
                         )
                     else:
                         raise
+
+                flushed = await flush_jupyter_ydoc_room(serverapp, file_id)
+                if flushed is False:
+                    await self._write_outputs_to_cell(
+                        notebook_path,
+                        cell_index,
+                        outputs,
+                        raw_outputs=raw_outputs,
+                        kernel_execution_count=(
+                            execution_count_out[0] if execution_count_out else None
+                        ),
+                    )
 
                 return outputs
             else:
@@ -409,8 +430,8 @@ class ExecuteCellTool(BaseTool):
                     return []
 
                 # Execute without RTC metadata
-                raw_outputs: list[dict] = []
-                execution_count_out: list[int] = []
+                raw_outputs = []
+                execution_count_out = []
                 try:
                     outputs = await execute_via_execution_stack(
                         serverapp=serverapp,

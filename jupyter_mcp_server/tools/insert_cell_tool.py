@@ -16,6 +16,7 @@ from jupyter_mcp_server.tools._base import BaseTool, ServerMode
 from jupyter_mcp_server.utils import (
     clean_notebook_outputs,
     get_notebook_model,
+    preserve_ydoc_notebook_edits,
     resolve_notebook_connection,
     resolve_notebook_path,
 )
@@ -79,21 +80,25 @@ class InsertCellTool(BaseTool):
         Raises:
             IndexError: When cell_index is out of range
         """
-        nb = await get_notebook_model(serverapp, notebook_path)
+        async with preserve_ydoc_notebook_edits(serverapp, notebook_path) as flush_ydoc:
+            nb = await get_notebook_model(serverapp, notebook_path)
 
-        if nb:
-            # Notebook is open in collaborative mode, use YDoc
-            total_cells = len(nb)
+            if nb:
+                # Notebook is open in collaborative mode, use YDoc
+                total_cells = len(nb)
 
-            # Validate insertion parameters
-            actual_index = self._validate_cell_insertion_params(cell_index, total_cells, cell_type)
+                # Validate insertion parameters
+                actual_index = self._validate_cell_insertion_params(
+                    cell_index, total_cells, cell_type
+                )
 
-            nb.insert_cell(actual_index, cell_source, cell_type)
+                nb.insert_cell(actual_index, cell_source, cell_type)
+                await flush_ydoc()
 
-            return Notebook(**nb.as_dict()), actual_index, len(nb)
-        else:
-            # YDoc not available, use file operations
-            return await self._insert_cell_file(notebook_path, cell_index, cell_type, cell_source)
+                return Notebook(**nb.as_dict()), actual_index, len(nb)
+
+        # YDoc not available, use file operations
+        return await self._insert_cell_file(notebook_path, cell_index, cell_type, cell_source)
 
     async def _insert_cell_file(
         self,
