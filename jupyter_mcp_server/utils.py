@@ -8,7 +8,6 @@ import json
 import os
 import re
 import time
-import uuid
 from collections.abc import Callable
 from typing import Any, cast
 
@@ -24,8 +23,10 @@ from jupyter_mcp_server.capabilities import enabled as capabilities_enabled
 from jupyter_mcp_server.config import ALLOW_IMG_OUTPUT
 from jupyter_mcp_server.hooks import HookEvent, HookRegistry
 
-# Let the tool interrupt at its deadline before the backend stops waiting for
-# the reply. This grace period does not extend the tool's execution budget.
+# Give the caller's deadline margin over the backend timeout: cell tools
+# interrupt at their deadline before the backend stops waiting, and execute_code
+# stops waiting without interrupting while letting its background thread exit
+# cleanly. This grace period does not extend the tool's execution budget.
 KERNEL_TIMEOUT_GRACE_SECONDS = 5
 
 #: MIME types that carry readable text, richest first. ``text/plain`` is the
@@ -1925,59 +1926,52 @@ async def execute_via_execution_stack_http(
                 await transport.aclose()
 
 
-def create_isolated_kernel_client(kernel: Any) -> Any:
-    """Create a kernel client that does not inherit the kernel's ZMQ identity.
+_BACKGROUND_RELEASE_TASKS: set[asyncio.Task[Any]] = set()
 
-    ``KernelManager.client()`` hands the new client a *clone* of the manager's
-    ``Session``, and the clone keeps the session id. jupyter_client uses that id
-    as the ZMQ socket identity on shell, stdin and control
-    (``connect_shell(identity=self.session.bsession)``), and ipykernel sets
-    ``ROUTER_HANDOVER``, so a client connecting with an identity that is already
-    in use takes it over — the previous owner keeps its sockets but stops
-    reaching the kernel, silently and permanently.
 
-    Anything holding a long-lived client on the same kernel is orphaned that way
-    by a single short-lived client created here. jupyter-server-nbmodel keeps one
-    per kernel to serve ``execute_cell``, so without this every ``execute_cell``
-    after an ``execute_code`` on that kernel hangs until its timeout.
+def _stop_borrowed_kernel(
+    code_sandbox_client: CodeSandboxClient, kid: str, logger: Any = None
+) -> None:
+    """Stop a borrowed kernel connection without shutting the kernel down."""
+    try:
+        code_sandbox_client.stop(shutdown_kernel=False)
+    except Exception as stop_err:
+        if logger is not None:
+            logger.warning(f"Failed to release kernel {kid}: {stop_err}")
 
-    Giving each client its own session id keeps the identities distinct. The
-    signing key is shared, so the kernel still accepts the messages. Clients that
-    expose no ``Session`` (remote/websocket backed) are returned unchanged.
+
+async def release_borrowed_kernel_when_idle(
+    code_sandbox_client: CodeSandboxClient,
+    kid: str,
+    logger: Any = None,
+) -> None:
+    """Release a borrowed sandbox off the event loop once its thread finishes.
+
+    ``track_pending_execution``'s background thread may still be using this
+    client's transport after a timeout; stopping synchronously would close it
+    out from under that thread, so defer until the thread actually finishes.
+    Running ``stop(shutdown_kernel=False)`` in ``asyncio.to_thread`` keeps the
+    event loop free when this runs inside the Jupyter server process.
     """
-    client = kernel.client()
-    session = getattr(client, "session", None)
-    if session is not None and hasattr(session, "session"):
-        session.session = str(uuid.uuid4())
-    return client
+    pending = getattr(code_sandbox_client, "_mcp_pending_execution", None)
+    if pending is not None and not pending.done():
 
+        def _release_when_done(_task: Any) -> None:
+            try:
+                loop = asyncio.get_running_loop()
+            except RuntimeError:
+                _stop_borrowed_kernel(code_sandbox_client, kid, logger)
+                return
+            release_task = loop.create_task(
+                asyncio.to_thread(_stop_borrowed_kernel, code_sandbox_client, kid, logger)
+            )
+            _BACKGROUND_RELEASE_TASKS.add(release_task)
+            release_task.add_done_callback(_BACKGROUND_RELEASE_TASKS.discard)
 
-async def wait_for_kernel_iopub(client: Any, timeout: float) -> None:
-    """Wait until a new kernel client is subscribed to the kernel's IOPub channel.
+        pending.add_done_callback(_release_when_done)
+        return
 
-    ``start_channels()`` returns before the sockets are connected, and IOPub is a
-    PUB/SUB pair: whatever the kernel publishes before this client's subscription
-    reaches it is dropped. On a kernel that has just started, the ``stream``
-    messages of the first request can be lost while the ``execute_reply`` still
-    arrives, so the code runs but the tool reports no output.
-
-    ``jupyter_kernel_client`` provides the handshake (``kernel_info_request`` and
-    the ``status`` message published for it). The client of a local kernel
-    manager is asynchronous; a synchronous client is run in a worker thread so
-    that the event loop stays free.
-
-    Raises:
-        TimeoutError: the subscription was not confirmed within ``timeout`` seconds.
-    """
-    from inspect import iscoroutinefunction
-
-    from jupyter_kernel_client import async_wait_for_iopub, wait_for_iopub
-
-    timeout = max(0.0, timeout)
-    if iscoroutinefunction(client.get_iopub_msg):
-        await async_wait_for_iopub(client, timeout)
-    else:
-        await asyncio.to_thread(wait_for_iopub, client, timeout)
+    await asyncio.to_thread(_stop_borrowed_kernel, code_sandbox_client, kid, logger)
 
 
 async def execute_code_local(
@@ -1985,16 +1979,14 @@ async def execute_code_local(
 ) -> list[str | ImageContent]:
     """Execute code in a kernel and return outputs (JUPYTER_SERVER mode).
 
-    This is a centralized code execution function for JUPYTER_SERVER mode that:
-    1. Gets the kernel from kernel_manager
-    2. Creates a client and sends execute_request
-    3. Polls for response messages with timeout
-    4. Collects and formats outputs
-    5. Cleans up resources
+    Connects to the running Jupyter server over loopback via a borrowed
+    ``jupyter-server`` ``CodeSandboxClient`` and delegates execution to
+    :meth:`ExecuteCodeTool._execute_on_kernel`. Connect and release run in
+    worker threads so the server's own event loop stays free to serve them.
 
     Args:
         serverapp: Jupyter ServerApp instance
-        notebook_path: Path to the notebook (for context)
+        notebook_path: Path to the notebook (kept for signature compatibility)
         code: Code to execute
         kernel_id: ID of the kernel to execute in
         timeout: Timeout in seconds (default: 300)
@@ -2003,264 +1995,52 @@ async def execute_code_local(
     Returns:
         List of formatted outputs (strings or ImageContent)
     """
-    from inspect import isawaitable
-
-    import zmq.asyncio
-
+    del notebook_path
     if logger is None:
         import logging
 
         logger = logging.getLogger(__name__)
 
-    client: Any = None
+    from code_sandboxes.exceptions import SandboxTimeoutError
 
-    # Set once BEFORE_EXECUTE has fired; every exit past that point owes
-    # exactly one AFTER_EXECUTE carrying this context back to the handlers.
-    hook_ctx = None
+    from jupyter_mcp_server.sandbox_client import create_jupyter_sandbox_client
+    from jupyter_mcp_server.tools.execute_code_tool import ExecuteCodeTool
 
+    borrowed_sandbox: CodeSandboxClient | None = None
     try:
-        # Get kernel manager
-        kernel_manager = serverapp.kernel_manager
+        server_url = serverapp.connection_url.rstrip("/")
+        token = serverapp.token
 
-        # Get the kernel using pinned_superclass pattern (like KernelUsageHandler)
-        lkm = kernel_manager.pinned_superclass.get_kernel(kernel_manager, kernel_id)
-        session = lkm.session
-        client = create_isolated_kernel_client(lkm)
-
-        # One deadline covers the wait for the kernel and the execution itself.
-        start_time = asyncio.get_event_loop().time()
-
-        # Ensure channels are started (critical for receiving IOPub messages!)
-        if not client.channels_running:
-            client.start_channels()
-
-        # The IOPub subscription of this new client may not have reached a kernel
-        # that has just started; sending now would lose the first outputs.
-        # The client is private to this call, so the handshake reads nobody's
-        # messages. The wait is also needed when the channels were already
-        # running, as the age of their subscription is unknown.
         try:
-            await wait_for_kernel_iopub(client, timeout)
-        except TimeoutError:
-            logger.warning(f"Kernel {kernel_id} IOPub was not ready after {timeout}s")
+            borrowed_sandbox = await asyncio.to_thread(
+                create_jupyter_sandbox_client,
+                server_url=server_url,
+                token=token,
+                kernel_id=kernel_id,
+                timeout=timeout,
+                logger=logger,
+            )
+        except (TimeoutError, SandboxTimeoutError):
+            logger.warning(f"Kernel {kernel_id} was not ready after {timeout}s")
             return [f"[TIMEOUT ERROR: Code execution exceeded {timeout} seconds]"]
 
-        # Fire before-execute hook
-        hook_ctx = await HookRegistry.get_instance().fire(
-            HookEvent.BEFORE_EXECUTE,
+        return await ExecuteCodeTool()._execute_on_kernel(
+            code_sandbox_client=borrowed_sandbox,
+            kid=kernel_id,
             code=code,
-            kernel_id=kernel_id,
-            metadata={},
+            timeout=timeout,
+            wait_for_code_sandbox_idle_fn=wait_for_code_sandbox_idle,
+            safe_extract_outputs_fn=safe_extract_outputs,
+            timeout_message=f"[TIMEOUT ERROR: Code execution exceeded {timeout} seconds]",
         )
-
-        # Send execute request on shell channel
-        shell_channel = client.shell_channel
-        msg_id = session.msg(
-            "execute_request",
-            {
-                "code": code,
-                "silent": False,
-                "store_history": True,
-                "user_expressions": {},
-                "allow_stdin": False,
-                "stop_on_error": False,
-            },
-        )
-        shell_channel.send(msg_id)
-
-        # Give a moment for messages to start flowing
-        await asyncio.sleep(0.01)
-
-        # Prepare to collect outputs
-        outputs = []
-        execution_done = False
-        grace_period_ms = 100  # Wait 100ms after shell reply for remaining IOPub messages
-        execution_done_time = None
-
-        # Poll for messages with timeout
-        poller = zmq.asyncio.Poller()
-        iopub_socket = client.iopub_channel.socket
-        shell_socket = shell_channel.socket
-        poller.register(iopub_socket, zmq.POLLIN)
-        poller.register(shell_socket, zmq.POLLIN)
-
-        timeout_ms = timeout * 1000
-
-        while not execution_done or (
-            execution_done_time
-            and (asyncio.get_event_loop().time() - execution_done_time) * 1000 < grace_period_ms
-        ):
-            elapsed_ms = (asyncio.get_event_loop().time() - start_time) * 1000
-            remaining_ms = max(0, timeout_ms - elapsed_ms)
-
-            # If execution is done and grace period expired, exit
-            if (
-                execution_done
-                and execution_done_time
-                and (asyncio.get_event_loop().time() - execution_done_time) * 1000
-                >= grace_period_ms
-            ):
-                break
-
-            if remaining_ms <= 0:
-                client.stop_channels()
-                logger.warning(
-                    f"Code execution timeout after {timeout}s, collected {len(outputs)} outputs"
-                )
-                timeout_output = [f"[TIMEOUT ERROR: Code execution exceeded {timeout} seconds]"]
-                await HookRegistry.get_instance().fire(
-                    HookEvent.AFTER_EXECUTE,
-                    code=code,
-                    kernel_id=kernel_id,
-                    metadata={},
-                    outputs=timeout_output,
-                    error=asyncio.TimeoutError(),
-                    context=hook_ctx,
-                )
-                return timeout_output
-
-            # Use shorter poll timeout during grace period
-            poll_timeout = (
-                min(remaining_ms, grace_period_ms / 2) if execution_done else remaining_ms
-            )
-            events = dict(await poller.poll(poll_timeout))
-
-            if not events:
-                continue  # No messages, continue polling
-
-            # IMPORTANT: Process IOPub messages BEFORE shell to collect outputs before marking done
-            # Check for IOPub messages (outputs)
-            if iopub_socket in events:
-                msg = client.iopub_channel.get_msg(timeout=0)
-                # Handle async get_msg (like KernelUsageHandler)
-                if isawaitable(msg):
-                    msg = await msg
-
-                if msg and msg.get("parent_header", {}).get("msg_id") == msg_id["header"]["msg_id"]:
-                    msg_type = msg.get("msg_type")
-                    content = msg.get("content", {})
-
-                    logger.debug(f"IOPub message: {msg_type}")
-
-                    # Collect output messages
-                    if msg_type == "stream":
-                        outputs.append(
-                            {
-                                "output_type": "stream",
-                                "name": content.get("name", "stdout"),
-                                "text": content.get("text", ""),
-                            }
-                        )
-                        logger.debug(
-                            f"Collected stream output: {len(content.get('text', ''))} chars"
-                        )
-                    elif msg_type == "execute_result":
-                        outputs.append(
-                            {
-                                "output_type": "execute_result",
-                                "data": content.get("data", {}),
-                                "metadata": content.get("metadata", {}),
-                                "execution_count": content.get("execution_count"),
-                            }
-                        )
-                        logger.debug(
-                            f"Collected execute_result, count: {content.get('execution_count')}"
-                        )
-                    elif msg_type == "display_data":
-                        # Note: 'transient' field from kernel messages is NOT part of nbformat schema
-                        # Only include 'output_type', 'data', and 'metadata' fields
-                        outputs.append(
-                            {
-                                "output_type": "display_data",
-                                "data": content.get("data", {}),
-                                "metadata": content.get("metadata", {}),
-                            }
-                        )
-                        logger.debug("Collected display_data")
-                    elif msg_type == "error":
-                        outputs.append(
-                            {
-                                "output_type": "error",
-                                "ename": content.get("ename", ""),
-                                "evalue": content.get("evalue", ""),
-                                "traceback": content.get("traceback", []),
-                            }
-                        )
-                        logger.debug(f"Collected error: {content.get('ename')}")
-
-            # Check for shell reply (execution complete) - AFTER processing IOPub
-            if shell_socket in events:
-                reply = client.shell_channel.get_msg(timeout=0)
-                # Handle async get_msg (like KernelUsageHandler)
-                if isawaitable(reply):
-                    reply = await reply
-
-                if (
-                    reply
-                    and reply.get("parent_header", {}).get("msg_id") == msg_id["header"]["msg_id"]
-                ):
-                    logger.debug(
-                        f"Execution complete, reply status: {reply.get('content', {}).get('status')}"
-                    )
-                    execution_done = True
-                    execution_done_time = asyncio.get_event_loop().time()
-
-        # Clean up
-        client.stop_channels()
-
-        # Extract and format outputs
-        if outputs:
-            result = safe_extract_outputs(outputs)
-            logger.info(f"Code execution completed with {len(result)} outputs")
-        else:
-            result = ["[No output generated]"]
-
-        await HookRegistry.get_instance().fire(
-            HookEvent.AFTER_EXECUTE,
-            code=code,
-            kernel_id=kernel_id,
-            metadata={},
-            outputs=result,
-            error=None,
-            context=hook_ctx,
-        )
-        return result
-
-    except asyncio.CancelledError as interrupt_err:
-        # CancelledError is not an Exception, so the handler below never sees
-        # it — the AFTER this exit owes has to be fired here.
-        logger.warning(f"Code execution on kernel {kernel_id} was cancelled")
-        if hook_ctx is not None:
-            await HookRegistry.get_instance().fire(
-                HookEvent.AFTER_EXECUTE,
-                code=code,
-                kernel_id=kernel_id,
-                metadata={},
-                outputs=[],
-                error=interrupt_err,
-                context=hook_ctx,
-            )
+    except asyncio.CancelledError:
         raise
-
     except Exception as e:
         logger.error(f"Error executing code locally: {e}")
-        if hook_ctx is not None:
-            await HookRegistry.get_instance().fire(
-                HookEvent.AFTER_EXECUTE,
-                code=code,
-                kernel_id=kernel_id,
-                metadata={},
-                outputs=[],
-                error=e,
-                context=hook_ctx,
-            )
         return [f"[ERROR: {e!s}]"]
-
     finally:
-        # lkm.client() hands back a fresh client per call, so channels left
-        # running here are never reclaimed.
-        if client is not None and client.channels_running:
-            client.stop_channels()
+        if borrowed_sandbox is not None:
+            await release_borrowed_kernel_when_idle(borrowed_sandbox, kernel_id, logger=logger)
 
 
 async def execute_cell_local(

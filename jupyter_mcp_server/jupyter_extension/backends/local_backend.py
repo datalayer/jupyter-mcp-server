@@ -10,13 +10,14 @@ It provides efficient local access to contents_manager and kernel_manager.
 """
 
 import asyncio
+import uuid
 from typing import TYPE_CHECKING, Any, Literal
 
 from jupyter_core.utils import ensure_async
 from mcp.types import ImageContent
 
 from jupyter_mcp_server.jupyter_extension.backends.base import Backend
-from jupyter_mcp_server.utils import create_isolated_kernel_client, safe_extract_outputs
+from jupyter_mcp_server.utils import safe_extract_outputs
 
 if TYPE_CHECKING:
     from jupyter_server.serverapp import ServerApp
@@ -333,10 +334,13 @@ class LocalBackend(Backend):
         if kernel_id not in self.kernel_manager:
             raise RuntimeError(f"Kernel '{kernel_id}' is not running")
 
-        # Get kernel client. Its ZMQ identity must not collide with any
-        # long-lived client on the same kernel (see create_isolated_kernel_client).
+        # Get kernel client. Give it a fresh session id so its ZMQ identity does
+        # not collide with any long-lived client on the same kernel.
         kernel = self.kernel_manager.get_kernel(kernel_id)
-        client = create_isolated_kernel_client(kernel)
+        client = kernel.client()
+        session = getattr(client, "session", None)
+        if session is not None and hasattr(session, "session"):
+            session.session = str(uuid.uuid4())
 
         # Execute code
         msg_id = client.execute(source)

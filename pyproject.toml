@@ -27,7 +27,6 @@ dependencies = [
     "code-sandboxes>=1.10.0",
     "datalayer-reactor>=1.0.4",
     "reactor_mcp_server>=1.0.4",
-    "jupyter-kernel-client>=1.1.1",
     "jupyter-nbmodel-client>=1.5.1",
     "jupyter-server-nbmodel>=0.2.8",
     "jupyter-server-client>=0.1.1",

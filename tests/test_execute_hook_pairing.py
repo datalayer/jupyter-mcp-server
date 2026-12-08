@@ -12,10 +12,9 @@ exactly one AFTER, error paths included.
 
 import asyncio
 import json
+import threading
 
 import pytest
-import zmq
-import zmq.asyncio
 
 from jupyter_mcp_server.hooks import HookEvent, HookRegistry
 from jupyter_mcp_server.otel_hook import create_otel_handler
@@ -256,138 +255,120 @@ async def test_failure_before_the_hook_fires_nothing(handler):
 
 
 # --------------------------------------------------------------------------
-# execute_code_local (no jupyter-server-nbmodel; raw kernel client)
+# execute_code_local (loopback jupyter-server sandbox)
 # --------------------------------------------------------------------------
 
 
-class _Channel:
-    """Channel over a real, never written to, zmq socket, so the poller
-    registration and polling under test run for real."""
+class _LocalSandboxClient:
+    """Minimal stand-in for the borrowed CodeSandboxClient."""
 
-    def __init__(self, socket, send_error=None):
-        self.socket = socket
-        self._send_error = send_error
+    def __init__(self, execute_impl):
+        self._execute_impl = execute_impl
+        self.interrupted = False
+        self.stop_calls: list[bool] = []
 
-    def send(self, msg):
-        if self._send_error is not None:
-            raise self._send_error
+    def execute(self, code, timeout=None):
+        return self._execute_impl(code, timeout)
 
-    def get_msg(self, timeout=0):
-        return None
+    def interrupt(self):
+        self.interrupted = True
+        return True
 
-
-class _Session:
-    def msg(self, msg_type, content):
-        return {"header": {"msg_id": "msg-1"}, "content": content}
+    def stop(self, shutdown_kernel=True):
+        self.stop_calls.append(shutdown_kernel)
 
 
-class _KernelClient:
-    def __init__(self, context, send_error=None):
-        self.channels_running = True
-        self.shell_channel = _Channel(context.socket(zmq.PULL), send_error=send_error)
-        self.iopub_channel = _Channel(context.socket(zmq.PULL))
-
-    def start_channels(self):
-        self.channels_running = True
-
-    def stop_channels(self):
-        self.channels_running = False
-
-    # Ready at once: the handshake of async_wait_for_iopub succeeds on the first round.
-    def kernel_info(self):
-        return "info-1"
-
-    async def get_iopub_msg(self, timeout=None):
-        return {"msg_type": "status", "parent_header": {"msg_id": "info-1"}}
-
-    async def get_shell_msg(self, timeout=None):
-        return {"msg_type": "kernel_info_reply", "parent_header": {"msg_id": "info-1"}}
-
-    def close(self):
-        self.shell_channel.socket.close()
-        self.iopub_channel.socket.close()
-
-
-class _Kernel:
-    def __init__(self, client):
-        self.session = _Session()
-        self._client = client
-
-    def client(self):
-        return self._client
-
-
-class _PinnedSuperclass:
-    def __init__(self, kernel):
-        self._kernel = kernel
-
-    def get_kernel(self, kernel_manager, kernel_id):
-        return self._kernel
-
-
-class _KernelManager:
-    def __init__(self, kernel):
-        self.pinned_superclass = _PinnedSuperclass(kernel)
+class _LocalServerApp:
+    def __init__(self, connection_url="http://localhost:8888/", token="test-token"):  # noqa: S107
+        self.connection_url = connection_url
+        self.token = token
 
 
 @pytest.mark.asyncio
-async def test_local_timeout_fires_after_execute(handler):
-    context = zmq.asyncio.Context()
-    client = _KernelClient(context)
+async def test_local_timeout_fires_after_execute(handler, monkeypatch):
+    done = threading.Event()
+
+    def _slow(_code, _timeout):
+        done.wait(timeout=1.0)
+        return {"outputs": []}
+
+    client = _LocalSandboxClient(_slow)
+    monkeypatch.setattr(
+        "jupyter_mcp_server.sandbox_client.create_jupyter_sandbox_client",
+        lambda **kwargs: client,
+    )
     try:
         outputs = await execute_code_local(
-            serverapp=_ServerApp(kernel_manager=_KernelManager(_Kernel(client))),
+            serverapp=_LocalServerApp(),
             notebook_path="notebook.ipynb",
             code="while True: pass",
             kernel_id="kernel-1",
-            timeout=1,
+            timeout=0,
         )
 
-        assert outputs == ["[TIMEOUT ERROR: Code execution exceeded 1 seconds]"]
+        assert outputs == ["[TIMEOUT ERROR: Code execution exceeded 0 seconds]"]
+        assert client.interrupted is False
         after = assert_paired(handler)
         assert isinstance(after["error"], asyncio.TimeoutError)
     finally:
-        client.close()
-        context.term()
+        done.set()
+        await asyncio.sleep(0.05)
+
+    assert client.stop_calls == [False]
 
 
 @pytest.mark.asyncio
-async def test_local_unexpected_error_fires_after_execute(handler):
-    context = zmq.asyncio.Context()
-    client = _KernelClient(context, send_error=RuntimeError("shell channel is dead"))
-    try:
-        outputs = await execute_code_local(
-            serverapp=_ServerApp(kernel_manager=_KernelManager(_Kernel(client))),
-            notebook_path="notebook.ipynb",
-            code="print(1)",
-            kernel_id="kernel-1",
-            timeout=5,
-        )
+async def test_local_unexpected_error_fires_after_execute(handler, monkeypatch):
+    def _boom(_code, _timeout):
+        raise RuntimeError("sandbox execution failed")
 
-        assert outputs == ["[ERROR: shell channel is dead]"]
-        after = assert_paired(handler)
-        assert isinstance(after["error"], RuntimeError)
-    finally:
-        client.close()
-        context.term()
+    client = _LocalSandboxClient(_boom)
+    monkeypatch.setattr(
+        "jupyter_mcp_server.sandbox_client.create_jupyter_sandbox_client",
+        lambda **kwargs: client,
+    )
+
+    outputs = await execute_code_local(
+        serverapp=_LocalServerApp(),
+        notebook_path="notebook.ipynb",
+        code="print(1)",
+        kernel_id="kernel-1",
+        timeout=5,
+    )
+
+    assert outputs == ["[ERROR: sandbox execution failed]"]
+    assert client.stop_calls == [False]
+    after = assert_paired(handler)
+    assert isinstance(after["error"], RuntimeError)
 
 
 @pytest.mark.asyncio
-async def test_local_user_cancellation_fires_after_execute(handler):
+async def test_local_user_cancellation_fires_after_execute(handler, monkeypatch):
     """An MCP user-cancel unwinds out of the poll, on this path too."""
-    context = zmq.asyncio.Context()
-    client = _KernelClient(context)
+    started = threading.Event()
+    release = threading.Event()
+
+    def _blocking(_code, _timeout):
+        started.set()
+        release.wait(timeout=2.0)
+        return {"outputs": []}
+
+    client = _LocalSandboxClient(_blocking)
+    monkeypatch.setattr(
+        "jupyter_mcp_server.sandbox_client.create_jupyter_sandbox_client",
+        lambda **kwargs: client,
+    )
     try:
         task = asyncio.create_task(
             execute_code_local(
-                serverapp=_ServerApp(kernel_manager=_KernelManager(_Kernel(client))),
+                serverapp=_LocalServerApp(),
                 notebook_path="notebook.ipynb",
                 code="while True: pass",
                 kernel_id="kernel-1",
                 timeout=300,
             )
         )
-        await asyncio.sleep(0.1)
+        await asyncio.to_thread(started.wait, 2.0)
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
@@ -395,8 +376,10 @@ async def test_local_user_cancellation_fires_after_execute(handler):
         after = assert_paired(handler)
         assert isinstance(after["error"], asyncio.CancelledError)
     finally:
-        client.close()
-        context.term()
+        release.set()
+        await asyncio.sleep(0.05)
+
+    assert client.stop_calls == [False]
 
 
 # --------------------------------------------------------------------------
