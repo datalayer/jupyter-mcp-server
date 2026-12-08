@@ -334,8 +334,12 @@ class LocalBackend(Backend):
         if kernel_id not in self.kernel_manager:
             raise RuntimeError(f"Kernel '{kernel_id}' is not running")
 
-        # Get kernel client. Give it a fresh session id so its ZMQ identity does
-        # not collide with any long-lived client on the same kernel.
+        # Get kernel client with a fresh session id. ``kernel.client()`` clones
+        # the manager's Session, and jupyter_client uses its id as the ZMQ
+        # identity on shell, stdin and control. ipykernel sets ROUTER_HANDOVER,
+        # so a client reusing an identity silently takes it over from a
+        # long-lived client on the same kernel (jupyter-server-nbmodel keeps
+        # one per kernel). The signing key is shared, so messages still verify.
         kernel = self.kernel_manager.get_kernel(kernel_id)
         client = kernel.client()
         session = getattr(client, "session", None)
