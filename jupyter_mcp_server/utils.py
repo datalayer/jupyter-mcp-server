@@ -1952,6 +1952,34 @@ def create_isolated_kernel_client(kernel: Any) -> Any:
     return client
 
 
+async def wait_for_kernel_iopub(client: Any, timeout: float) -> None:
+    """Wait until a new kernel client is subscribed to the kernel's IOPub channel.
+
+    ``start_channels()`` returns before the sockets are connected, and IOPub is a
+    PUB/SUB pair: whatever the kernel publishes before this client's subscription
+    reaches it is dropped. On a kernel that has just started, the ``stream``
+    messages of the first request can be lost while the ``execute_reply`` still
+    arrives, so the code runs but the tool reports no output.
+
+    ``jupyter_kernel_client`` provides the handshake (``kernel_info_request`` and
+    the ``status`` message published for it). The client of a local kernel
+    manager is asynchronous; a synchronous client is run in a worker thread so
+    that the event loop stays free.
+
+    Raises:
+        TimeoutError: the subscription was not confirmed within ``timeout`` seconds.
+    """
+    from inspect import iscoroutinefunction
+
+    from jupyter_kernel_client import async_wait_for_iopub, wait_for_iopub
+
+    timeout = max(0.0, timeout)
+    if iscoroutinefunction(client.get_iopub_msg):
+        await async_wait_for_iopub(client, timeout)
+    else:
+        await asyncio.to_thread(wait_for_iopub, client, timeout)
+
+
 async def execute_code_local(
     serverapp, notebook_path: str, code: str, kernel_id: str, timeout: int = 300, logger=None
 ) -> list[str | ImageContent]:
@@ -1999,11 +2027,23 @@ async def execute_code_local(
         session = lkm.session
         client = create_isolated_kernel_client(lkm)
 
+        # One deadline covers the wait for the kernel and the execution itself.
+        start_time = asyncio.get_event_loop().time()
+
         # Ensure channels are started (critical for receiving IOPub messages!)
         if not client.channels_running:
             client.start_channels()
-            # Wait for channels to be ready
-            await asyncio.sleep(0.1)
+
+        # The IOPub subscription of this new client may not have reached a kernel
+        # that has just started; sending now would lose the first outputs.
+        # The client is private to this call, so the handshake reads nobody's
+        # messages. The wait is also needed when the channels were already
+        # running, as the age of their subscription is unknown.
+        try:
+            await wait_for_kernel_iopub(client, timeout)
+        except TimeoutError:
+            logger.warning(f"Kernel {kernel_id} IOPub was not ready after {timeout}s")
+            return [f"[TIMEOUT ERROR: Code execution exceeded {timeout} seconds]"]
 
         # Fire before-execute hook
         hook_ctx = await HookRegistry.get_instance().fire(
@@ -2045,7 +2085,6 @@ async def execute_code_local(
         poller.register(shell_socket, zmq.POLLIN)
 
         timeout_ms = timeout * 1000
-        start_time = asyncio.get_event_loop().time()
 
         while not execution_done or (
             execution_done_time

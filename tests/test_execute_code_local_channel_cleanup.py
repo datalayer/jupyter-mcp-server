@@ -40,6 +40,16 @@ class FakeKernelClient:
         self.stop_calls += 1
         self.channels_running = False
 
+    # Ready at once: the handshake of async_wait_for_iopub succeeds on the first round.
+    def kernel_info(self):
+        return "info-1"
+
+    async def get_iopub_msg(self, timeout=None):
+        return {"msg_type": "status", "parent_header": {"msg_id": "info-1"}}
+
+    async def get_shell_msg(self, timeout=None):
+        return {"msg_type": "kernel_info_reply", "parent_header": {"msg_id": "info-1"}}
+
 
 class FakeKernel:
     def __init__(self, client):
