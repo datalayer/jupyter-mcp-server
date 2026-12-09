@@ -65,7 +65,11 @@ async def test_execute_code_timeout_leaves_kernel_marked_busy_until_thread_finis
         safe_extract_outputs_fn=lambda outputs: outputs,
     )
 
-    assert result == ["[TIMEOUT ERROR: IPython execution exceeded 0 seconds and was interrupted]"]
+    assert result == [
+        "[TIMEOUT ERROR: IPython execution exceeded 0 seconds; "
+        "the kernel is still running and you can interrupt it]"
+    ]
+    assert kernel.interrupted is False
     # The tool already returned its [TIMEOUT ...] result, but the fake
     # kernel.execute is still asleep in its background thread.
     assert is_code_sandbox_busy(kernel) is True

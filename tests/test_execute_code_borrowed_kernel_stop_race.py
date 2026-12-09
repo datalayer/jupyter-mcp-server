@@ -92,7 +92,11 @@ async def test_borrowed_kernel_not_stopped_while_execution_task_pending():
         kernel_id="borrowed-kernel",
     )
 
-    assert result == ["[TIMEOUT ERROR: IPython execution exceeded 0 seconds and was interrupted]"]
+    assert result == [
+        "[TIMEOUT ERROR: IPython execution exceeded 0 seconds; "
+        "the kernel is still running and you can interrupt it]"
+    ]
+    assert kernel.interrupted is False
     # The background thread is still asleep; releasing the client now would
     # close the transport out from under it.
     assert kernel.stop_calls == []
