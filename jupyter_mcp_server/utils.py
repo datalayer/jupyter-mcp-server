@@ -8,7 +8,7 @@ import json
 import os
 import re
 import time
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any, cast
 
 from code_sandboxes import CodeSandboxClient
@@ -2223,6 +2223,43 @@ async def execute_cell_local(
         return [f"[ERROR: {e!s}]"]
 
 
+def _get_ydoc_app(serverapp: Any) -> Any | None:
+    """Return the loaded ``jupyter_server_ydoc`` extension app, if available."""
+    if not hasattr(serverapp, "extension_manager"):
+        return None
+    extension_points = getattr(serverapp.extension_manager, "extension_points", None)
+    if not isinstance(extension_points, dict) or "jupyter_server_ydoc" not in extension_points:
+        return None
+    ydoc_ext_point = extension_points["jupyter_server_ydoc"]
+    return getattr(ydoc_ext_point, "app", None)
+
+
+async def _wait_for_room_update_lock(yroom: Any) -> None:
+    """Wait for any in-flight ``DocumentRoom._update_lock`` critical section."""
+    update_lock = getattr(yroom, "_update_lock", None)
+    if isinstance(update_lock, asyncio.Lock):
+        async with update_lock:
+            pass
+
+
+async def _flush_document_room_save(yroom: Any) -> None:
+    """Flush pending ``DocumentRoom`` edits to disk before room cleanup can cancel them."""
+    await _wait_for_room_update_lock(yroom)
+    if getattr(yroom, "_save_delay", None) is None:
+        return
+    save_to_disc = getattr(yroom, "_save_to_disc", None)
+    if not callable(save_to_disc):
+        return
+    saving_document = getattr(yroom, "_saving_document", None)
+    has_pending_save = saving_document is not None and not saving_document.done()
+    has_clients = bool(getattr(yroom, "clients", None))
+    if not (has_pending_save or not has_clients):
+        return
+    save_task = save_to_disc()
+    if save_task is not None:
+        await save_task
+
+
 async def get_jupyter_ydoc(serverapp: Any, file_id: str):
     """Get the YNotebook document if it's currently open in a collaborative session.
 
@@ -2239,17 +2276,10 @@ async def get_jupyter_ydoc(serverapp: Any, file_id: str):
     try:
         # Access ywebsocket_server from YDocExtension via extension_manager
         # jupyter-collaboration doesn't add yroom_manager to web_app.settings
-        ywebsocket_server = None
-
-        if hasattr(serverapp, "extension_manager"):
-            extension_points = serverapp.extension_manager.extension_points
-            if "jupyter_server_ydoc" in extension_points:
-                ydoc_ext_point = extension_points["jupyter_server_ydoc"]
-                if hasattr(ydoc_ext_point, "app") and ydoc_ext_point.app:
-                    ydoc_app = ydoc_ext_point.app
-                    if hasattr(ydoc_app, "ywebsocket_server"):
-                        ywebsocket_server = ydoc_app.ywebsocket_server
-
+        ydoc_app = _get_ydoc_app(serverapp)
+        ywebsocket_server = (
+            getattr(ydoc_app, "ywebsocket_server", None) if ydoc_app is not None else None
+        )
         if ywebsocket_server is None:
             return None
 
@@ -2269,6 +2299,119 @@ async def get_jupyter_ydoc(serverapp: Any, file_id: str):
         pass
 
     return None
+
+
+@contextlib.asynccontextmanager
+async def _hold_ydoc_room_lock(
+    ydoc_app: Any, ywebsocket_server: Any, room_id: str
+) -> AsyncIterator[None]:
+    """Acquire ``ydoc_app._room_locks[room_id]`` when available and prune stale entries."""
+    room_locks = getattr(ydoc_app, "_room_locks", None)
+    room_lock: asyncio.Lock | None = None
+    if isinstance(room_locks, dict):
+        existing_lock = room_locks.get(room_id)
+        if isinstance(existing_lock, asyncio.Lock):
+            room_lock = existing_lock
+        else:
+            room_lock = asyncio.Lock()
+            room_locks[room_id] = room_lock
+
+    lock_cm: Any = room_lock if room_lock is not None else contextlib.nullcontext()
+    try:
+        async with lock_cm:
+            yield
+    finally:
+        if (
+            isinstance(room_locks, dict)
+            and room_lock is not None
+            and not room_lock.locked()
+            and callable(getattr(ywebsocket_server, "room_exists", None))
+            and not ywebsocket_server.room_exists(room_id)
+        ):
+            room_locks.pop(room_id, None)
+
+
+async def _prepare_ydoc_room(ywebsocket_server: Any, room_id: str) -> Any | None:
+    """Return the initialized ``DocumentRoom`` for ``room_id`` if currently open."""
+    try:
+        yroom = await ywebsocket_server.get_room(room_id)
+    except Exception:
+        return None
+    if (
+        hasattr(yroom, "ready")
+        and not yroom.ready
+        and callable(getattr(yroom, "initialize", None))
+    ):
+        await yroom.initialize()
+    await _wait_for_room_update_lock(yroom)
+    return yroom
+
+
+@contextlib.asynccontextmanager
+async def preserve_ydoc_notebook_edits(
+    serverapp: Any, notebook_path: str
+) -> AsyncIterator[Callable[[], Awaitable[None]]]:
+    """Serialize a local YDoc mutation against RTC room cleanup and flush its file save.
+
+    In ``JUPYTER_SERVER`` mode with ``jupyter_server_ydoc``, an unused
+    ``DocumentRoom`` is evicted after ``document_cleanup_delay`` while holding
+    ``ydoc_app._room_locks[room_id]``, and ``DocumentRoom.stop()`` cancels any
+    debounced ``_saving_document`` task. Holding the same per-room lock across
+    the YDoc lookup, mutation, and immediate save ensures either:
+    - the edit is persisted to the notebook file before room cleanup runs, or
+    - room cleanup finishes first and the caller cleanly falls back to file I/O.
+    """
+
+    async def _noop_flush() -> None:
+        return None
+
+    web_app = getattr(serverapp, "web_app", None)
+    settings = getattr(web_app, "settings", None) if web_app is not None else None
+    file_id_manager = settings.get("file_id_manager") if isinstance(settings, dict) else None
+    ydoc_app = _get_ydoc_app(serverapp)
+    ywebsocket_server = (
+        getattr(ydoc_app, "ywebsocket_server", None) if ydoc_app is not None else None
+    )
+    file_id = file_id_manager.get_id(notebook_path) if file_id_manager is not None else None
+    if file_id is None or ywebsocket_server is None:
+        yield _noop_flush
+        return
+
+    room_id = f"json:notebook:{file_id}"
+    async with _hold_ydoc_room_lock(ydoc_app, ywebsocket_server, room_id):
+        yroom = await _prepare_ydoc_room(ywebsocket_server, room_id)
+
+        async def _flush() -> None:
+            active_room = yroom or await _prepare_ydoc_room(ywebsocket_server, room_id)
+            if active_room is not None:
+                await _flush_document_room_save(active_room)
+
+        yield _flush
+
+
+async def flush_jupyter_ydoc_room(serverapp: Any, file_id: str) -> bool | None:
+    """Flush pending ``DocumentRoom`` saves for ``file_id`` after RTC execution.
+
+    Returns:
+        ``True`` if the live room was found and flushed, ``False`` if RTC is
+        configured on ``serverapp`` but the room is no longer present, or
+        ``None`` if ``jupyter_server_ydoc`` is not active on ``serverapp``.
+    """
+    ydoc_app = _get_ydoc_app(serverapp)
+    ywebsocket_server = (
+        getattr(ydoc_app, "ywebsocket_server", None) if ydoc_app is not None else None
+    )
+    if ywebsocket_server is None:
+        return None
+
+    room_id = f"json:notebook:{file_id}"
+    async with _hold_ydoc_room_lock(ydoc_app, ywebsocket_server, room_id):
+        try:
+            yroom = await ywebsocket_server.get_room(room_id)
+        except Exception:
+            return False
+        await _flush_document_room_save(yroom)
+        return True
 
 
 async def get_notebook_model(serverapp: Any, notebook_path: str):

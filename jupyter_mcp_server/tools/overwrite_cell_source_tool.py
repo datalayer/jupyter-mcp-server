@@ -16,6 +16,7 @@ from jupyter_mcp_server.tools._base import BaseTool, ServerMode
 from jupyter_mcp_server.utils import (
     clean_notebook_outputs,
     get_notebook_model,
+    preserve_ydoc_notebook_edits,
     resolve_notebook_connection,
     resolve_notebook_path,
 )
@@ -75,27 +76,29 @@ class OverwriteCellSourceTool(BaseTool):
             RuntimeError: When file_id_manager is not available
             ValueError: When cell_index is out of range
         """
-        # Get notebook model
-        nb = await get_notebook_model(serverapp, notebook_path)
+        async with preserve_ydoc_notebook_edits(serverapp, notebook_path) as flush_ydoc:
+            # Get notebook model
+            nb = await get_notebook_model(serverapp, notebook_path)
 
-        if nb:
-            # Notebook is open in collaborative mode, use YDoc
-            if cell_index >= len(nb):
-                raise ValueError(
-                    f"Cell index {cell_index} is out of range. Notebook has {len(nb)} cells."
-                )
+            if nb:
+                # Notebook is open in collaborative mode, use YDoc
+                if cell_index >= len(nb):
+                    raise ValueError(
+                        f"Cell index {cell_index} is out of range. Notebook has {len(nb)} cells."
+                    )
 
-            old_source = nb.get_cell_source(cell_index)
-            if isinstance(old_source, list):
-                old_source = "".join(old_source)
-            else:
-                old_source = str(old_source)
-            nb.set_cell_source(cell_index, cell_source)
+                old_source = nb.get_cell_source(cell_index)
+                if isinstance(old_source, list):
+                    old_source = "".join(old_source)
+                else:
+                    old_source = str(old_source)
+                nb.set_cell_source(cell_index, cell_source)
+                await flush_ydoc()
 
-            return self._generate_diff(old_source, cell_source)
-        else:
-            # YDoc not available, use file operations
-            return await self._overwrite_cell_file(notebook_path, cell_index, cell_source)
+                return self._generate_diff(old_source, cell_source)
+
+        # YDoc not available, use file operations
+        return await self._overwrite_cell_file(notebook_path, cell_index, cell_source)
 
     async def _overwrite_cell_file(
         self, notebook_path: str, cell_index: int, cell_source: str

@@ -15,6 +15,7 @@ from jupyter_mcp_server.tools._base import BaseTool, ServerMode
 from jupyter_mcp_server.utils import (
     clean_notebook_outputs,
     get_notebook_model,
+    preserve_ydoc_notebook_edits,
     resolve_notebook_connection,
     resolve_notebook_path,
 )
@@ -64,12 +65,15 @@ class ClearCellOutputTool(BaseTool):
         Returns:
             Number of outputs that were cleared.
         """
-        nb = await get_notebook_model(serverapp, notebook_path)
-        if nb:
-            return self._clear_notebook_model_cell(nb, cell_index)
-        else:
-            # YDoc not available, use file operations
-            return await self._clear_cell_output_file(notebook_path, cell_index)
+        async with preserve_ydoc_notebook_edits(serverapp, notebook_path) as flush_ydoc:
+            nb = await get_notebook_model(serverapp, notebook_path)
+            if nb:
+                cleared = self._clear_notebook_model_cell(nb, cell_index)
+                await flush_ydoc()
+                return cleared
+
+        # YDoc not available, use file operations
+        return await self._clear_cell_output_file(notebook_path, cell_index)
 
     async def _clear_cell_output_file(self, notebook_path: str, cell_index: int) -> int:
         """Clear cell output using file operations (non-collaborative mode).
