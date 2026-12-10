@@ -73,6 +73,25 @@ def build_sandbox_client(config, logger) -> CodeSandboxClient:
             create_kwargs["client_kwargs"] = {"reconnect_interval": reconnect_interval}
         return CodeSandboxClient.create(**create_kwargs)
 
+    if engine == "floo":
+        # Floo is not a `code_sandboxes` engine: the provider lives in this
+        # extension (jupyter_mcp_sandboxes.floo), on the `floo-sandbox` SDK,
+        # and is wrapped in the same variant-neutral client as every other
+        # engine. The configured sandbox environment, when one is named, is
+        # the Floo app the sandbox is created on.
+        from code_sandboxes.models import SandboxConfig
+
+        from jupyter_mcp_sandboxes.floo import FlooSandbox
+
+        sandbox_config = SandboxConfig(timeout=timeout)
+        if getattr(config, "sandbox_gpu", None):
+            sandbox_config.gpu = config.sandbox_gpu
+        floo_sandbox = FlooSandbox(
+            sandbox_config,
+            app_name=config.sandbox_environment or None,
+        )
+        return CodeSandboxClient(floo_sandbox, owns_sandbox=True)
+
     if engine in (
         "monty",
         "modal",
