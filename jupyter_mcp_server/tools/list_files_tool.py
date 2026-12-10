@@ -4,6 +4,7 @@
 
 """List all files and directories tool."""
 
+import fnmatch
 import re
 from typing import Any
 
@@ -24,7 +25,7 @@ def format_size(size_bytes: int) -> str:
         return f"{size_bytes / (1024 * 1024):.1f}MB"
 
 
-_GLOB_TOKEN = re.compile(r"\*\*/|\*\*|[*?]|\[[^\]]*\]")
+_GLOB_TOKEN = re.compile(r"\*\*/|\*\*|[*?]|\[!?\]?[^\]]*\]")
 
 
 def compile_glob(pattern: str) -> re.Pattern:
@@ -47,8 +48,10 @@ def compile_glob(pattern: str) -> re.Pattern:
         elif text == "?":
             parts.append(r"[^/]")
         else:
-            body = text[1:-1]
-            parts.append("[" + ("^" + body[1:] if body.startswith("!") else body) + "]")
+            # fnmatch handles literal ']', '^', malformed classes and reversed ranges.
+            # Drop its end anchor so the rest of the path can still match.
+            translated = fnmatch.translate(text).removesuffix(r"\Z").removesuffix(r"\z")
+            parts.append(r"(?!/)" + translated)
         index = token.end()
     parts.append(re.escape(pattern[index:]))
     return re.compile("".join(parts) + r"\Z")
@@ -224,7 +227,8 @@ class ListFilesTool(BaseTool):
             start_index: Starting index for pagination (0-based, default: 0)
             limit: Maximum number of items to return (0 means no limit, default: 25)
             pattern: Glob pattern to filter file paths (e.g., '*.py' for this directory,
-                '**/*.ipynb' for any depth; '*' stops at a '/', default: "")
+                '**/*.ipynb' for any depth; '*' stops at a '/'. Matched relative to
+                `path`; a pattern that includes `path` also matches. Default: "")
             **kwargs: Additional parameters
 
         Returns:
@@ -254,7 +258,20 @@ class ListFilesTool(BaseTool):
         if pattern:
             try:
                 matcher = compile_glob(pattern)
-                all_files = [f for f in all_files if matcher.match(f["path"])]
+                # Match against the path as listed from `path` ('*.py' for the files
+                # directly in `path`) as well as the full path, so a pattern that spells
+                # out the directory ('work/*.py') keeps matching.
+                prefix = path.strip("/")
+                all_files = [
+                    f
+                    for f in all_files
+                    if matcher.match(f["path"])
+                    or (
+                        bool(prefix)
+                        and f["path"].startswith(prefix + "/")
+                        and matcher.match(f["path"][len(prefix) + 1 :])
+                    )
+                ]
             except Exception:
                 result += f"[WARNING] Invalid glob pattern '{pattern}', skipping pattern filter. \n"
 

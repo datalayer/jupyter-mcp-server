@@ -27,6 +27,7 @@ from mcp.client.streamable_http import streamable_http_client
 JUPYTER_TOOLS = [
     # Multi-Notebook Management Tools
     "use_notebook",
+    "use_notebook_by_name",
     "list_notebooks",
     "restart_notebook",
     "unuse_notebook",
@@ -345,6 +346,13 @@ class MCPClient:
         return self._extract_text_content(result)
 
     @requires_session
+    async def use_notebook_by_name(self, notebook_name):
+        result = await self._session.call_tool(
+            "use_notebook_by_name", arguments={"notebook_name": notebook_name}
+        )  # type: ignore
+        return self._extract_text_content(result)
+
+    @requires_session
     async def list_notebooks(self):
         result = await self._session.call_tool("list_notebooks")  # type: ignore
         return self._extract_text_content(result)
@@ -372,6 +380,7 @@ class MCPClient:
         limit=20,
         search=None,
         cell_type=None,
+        selector=None,
     ):
         arguments = {
             "notebook_name": notebook_name,
@@ -385,6 +394,8 @@ class MCPClient:
             arguments["search"] = search
         if cell_type is not None:
             arguments["cell_type"] = cell_type
+        if selector is not None:
+            arguments["selector"] = selector
         result = await self._session.call_tool("read_notebook", arguments=arguments)  # type: ignore
         return self._extract_text_content(result)
 

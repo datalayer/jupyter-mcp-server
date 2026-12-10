@@ -14,7 +14,7 @@ Jupyter MCP Server is a Python-based Model Context Protocol (MCP) server impleme
 
 ### Environment Setup
 
-- **Python Requirements**: Python 3.10 or higher (tested with 3.9-3.13)
+- **Python Requirements**: Python 3.11 or higher (tested with 3.11–3.13)
 - **Network Considerations**: PyPI installs may fail due to SSL certificate issues or timeout limitations. This is a known environment constraint.
 
 ### Build and Install (CRITICAL: Network Limitations)

@@ -31,6 +31,7 @@ export default defineConfig({
             group: "Notebooks",
             pages: [
               "tools/use_notebook",
+              "tools/use_notebook_by_name",
               "tools/list_notebooks",
               "tools/read_notebook",
               "tools/restart_notebook",
@@ -63,6 +64,11 @@ export default defineConfig({
             ],
           },
           { group: "Prompts", pages: ["prompts/jupyter_cite"] },
+          { group: "Resources", pages: ["resources/capabilities_resource"] },
+          {
+            group: "Resource templates",
+            pages: ["resources/notebook", "resources/notebook-cell", "resources/notebook-cell-output"],
+          },
         ],
       },
       {

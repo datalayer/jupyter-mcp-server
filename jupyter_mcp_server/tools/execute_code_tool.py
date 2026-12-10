@@ -18,6 +18,7 @@ from jupyter_mcp_server.tools._base import BaseTool, ServerMode
 from jupyter_mcp_server.utils import (
     KERNEL_TIMEOUT_GRACE_SECONDS,
     emit_execution_progress,
+    release_borrowed_kernel_when_idle,
     settle_timed_out_execution,
     track_pending_execution,
 )
@@ -37,7 +38,8 @@ class ExecuteCodeTool(BaseTool):
     ) -> list[str | ImageContent]:
         """Execute code using kernel_manager (JUPYTER_SERVER mode).
 
-        Uses execute_code_local which handles ZMQ message collection properly.
+        Delegates to ``execute_code_local`` to run via a borrowed loopback
+        ``jupyter-server`` sandbox client.
         """
         from jupyter_mcp_server.utils import execute_code_local
 
@@ -155,24 +157,7 @@ class ExecuteCodeTool(BaseTool):
             )
         finally:
             if borrowed_sandbox is not None:
-                pending = getattr(borrowed_sandbox, "_mcp_pending_execution", None)
-                if pending is not None and not pending.done():
-                    # track_pending_execution's background thread is still using this
-                    # client's transport; releasing now would close it out from under
-                    # that thread, so defer until the thread actually finishes.
-                    def _release_when_done(_task, sandbox=borrowed_sandbox, kid=kid):
-                        self._release_borrowed_kernel(sandbox, kid)
-
-                    pending.add_done_callback(_release_when_done)
-                else:
-                    self._release_borrowed_kernel(borrowed_sandbox, kid)
-
-    def _release_borrowed_kernel(self, code_sandbox_client: CodeSandboxClient, kid: str) -> None:
-        """Stop a borrowed kernel connection without shutting the kernel down."""
-        try:
-            code_sandbox_client.stop(shutdown_kernel=False)
-        except Exception as stop_err:
-            logger.warning(f"Failed to release kernel {kid}: {stop_err}")
+                await release_borrowed_kernel_when_idle(borrowed_sandbox, kid, logger=logger)
 
     async def _execute_on_kernel(
         self,
@@ -184,12 +169,13 @@ class ExecuteCodeTool(BaseTool):
         safe_extract_outputs_fn,
         progress_callback=None,
         progress_interval: int = 5,
+        timeout_message: str | None = None,
     ) -> list[str | ImageContent]:
-        """Run code on an already-resolved sandbox client (MCP_SERVER mode)."""
+        """Run code on an already-resolved sandbox client."""
         # Wait for kernel to be idle before executing
         await wait_for_code_sandbox_idle_fn(code_sandbox_client, max_wait_seconds=30)
 
-        logger.info(f"Executing IPython code (MCP_SERVER) with timeout {timeout}s: {code[:100]}...")
+        logger.info(f"Executing IPython code with timeout {timeout}s: {code[:100]}...")
 
         hooks = HookRegistry.get_instance()
         hook_ctx = await hooks.fire(
@@ -212,10 +198,9 @@ class ExecuteCodeTool(BaseTool):
             start_time = asyncio.get_event_loop().time()
             last_progress_emit = 0.0
 
-            # How to stop the code, as opposed to stopping the wait for it.
-            # This loop has no outputs to stream — `execute` returns them
-            # whole — but it can interrupt, and a task cancelled here would
-            # otherwise leave the sandbox running.
+            # Explicit user cancellation (`tasks/cancel`) interrupts the kernel;
+            # timeouts below leave the kernel running so interruption remains a
+            # user decision.
             if code_sandbox_client is not None and hasattr(code_sandbox_client, "interrupt"):
                 try:
                     from jupyter_mcp_server.tasks import register_interrupt
@@ -230,16 +215,15 @@ class ExecuteCodeTool(BaseTool):
             while not execution_task.done():
                 elapsed = asyncio.get_event_loop().time() - start_time
                 if elapsed >= timeout:
-                    try:
-                        if code_sandbox_client and hasattr(code_sandbox_client, "interrupt"):
-                            code_sandbox_client.interrupt()
-                            logger.info("Sent interrupt signal to kernel due to timeout")
-                    except Exception as interrupt_err:
-                        logger.error(f"Failed to interrupt kernel: {interrupt_err}")
-                    # Do not cancel execution_task: see settle_timed_out_execution.
+                    # Do not interrupt on timeout and do not cancel execution_task:
+                    # see settle_timed_out_execution.
                     await settle_timed_out_execution(execution_task)
                     result = [
-                        f"[TIMEOUT ERROR: IPython execution exceeded {timeout} seconds and was interrupted]"
+                        timeout_message
+                        or (
+                            f"[TIMEOUT ERROR: IPython execution exceeded {timeout} seconds; "
+                            "the kernel is still running and you can interrupt it]"
+                        )
                     ]
                     await hooks.fire(
                         HookEvent.AFTER_EXECUTE,
@@ -271,8 +255,13 @@ class ExecuteCodeTool(BaseTool):
             outputs = execution_task.result()
 
             # Process and extract outputs
-            if outputs:
-                result = safe_extract_outputs_fn(outputs["outputs"])
+            extracted = (
+                safe_extract_outputs_fn(outputs.get("outputs", []))
+                if isinstance(outputs, dict)
+                else []
+            )
+            if extracted:
+                result = extracted
                 logger.info(f"IPython execution completed successfully with {len(result)} outputs")
             else:
                 result = ["[No output generated]"]
@@ -287,6 +276,21 @@ class ExecuteCodeTool(BaseTool):
                 context=hook_ctx,
             )
             return result
+
+        except asyncio.CancelledError as interrupt_err:
+            # CancelledError is not an Exception, so the handler below never sees
+            # it — the AFTER this exit owes has to be fired here.
+            logger.warning(f"Code execution on kernel {kid} was cancelled")
+            await hooks.fire(
+                HookEvent.AFTER_EXECUTE,
+                code=code,
+                kernel_id=kid,
+                metadata={},
+                outputs=[],
+                error=interrupt_err,
+                context=hook_ctx,
+            )
+            raise
 
         except Exception as e:
             logger.error(f"Error executing IPython code: {e}")

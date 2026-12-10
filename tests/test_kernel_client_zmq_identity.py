@@ -2,108 +2,78 @@
 #
 # BSD 3-Clause License
 
-"""Regression tests for kernel clients inheriting the manager's ZMQ identity.
+"""Regression tests confirming execute_code_local does not orphan other clients.
 
-``KernelManager.client()`` clones the manager's ``Session``, and the clone keeps
-the session id — which jupyter_client passes as the ZMQ socket identity. ipykernel
-sets ``ROUTER_HANDOVER``, so a second client claiming an identity that is already
-in use takes it over and the first client silently stops reaching the kernel.
-
-The live test below fails without ``create_isolated_kernel_client``: the
-long-lived client's second execute never reaches the kernel and times out.
+Previously, ``execute_code_local`` created a raw ZMQ client via
+``KernelManager.client()``, which cloned the kernel's ``Session`` id and triggered
+ipykernel's ``ROUTER_HANDOVER``, silently disconnecting long-lived clients on
+the same kernel. Now ``execute_code_local`` connects over the server's loopback
+HTTP/WebSocket API via a borrowed ``jupyter-server`` sandbox client, so each
+connection gets independent server-managed channels and never touches
+``kernel_manager.client()`` or disrupts other clients.
 """
 
-import asyncio
-import inspect
+from __future__ import annotations
+
+import time
 
 import pytest
+from jupyter_server_client import JupyterServerClient
 
-from jupyter_mcp_server.utils import create_isolated_kernel_client
+from jupyter_mcp_server.sandbox_client import create_jupyter_sandbox_client
+from jupyter_mcp_server.utils import execute_code_local
 
-pytest.importorskip("ipykernel", reason="the live test needs a real kernel to connect to")
-
-from jupyter_client.manager import AsyncKernelManager  # noqa: E402
-
-EXECUTE_TIMEOUT = 15.0
+from .conftest import JUPYTER_TOKEN
 
 
-class _FakeSession:
-    def __init__(self, session_id):
-        self.session = session_id
+class _ServerAppNoKernelManager:
+    def __init__(self, connection_url: str, token: str):
+        self.connection_url = connection_url
+        self.token = token
+
+    @property
+    def kernel_manager(self):
+        raise AssertionError("execute_code_local must not access kernel_manager directly")
 
 
-class _FakeClient:
-    def __init__(self, session=None):
-        if session is not None:
-            self.session = session
-
-
-class _FakeKernel:
-    """Mimics KernelManager.client(): a fresh client carrying a Session clone."""
-
-    def __init__(self, session_id="shared-identity", with_session=True):
-        self.session_id = session_id
-        self.with_session = with_session
-
-    def client(self):
-        if not self.with_session:
-            return _FakeClient()
-        return _FakeClient(_FakeSession(self.session_id))
-
-
-def test_client_does_not_inherit_the_kernel_session_id():
-    kernel = _FakeKernel(session_id="shared-identity")
-
-    first = create_isolated_kernel_client(kernel)
-    second = create_isolated_kernel_client(kernel)
-
-    assert first.session.session != "shared-identity"
-    assert second.session.session != "shared-identity"
-    assert first.session.session != second.session.session
-
-
-def test_client_without_a_session_is_returned_unchanged():
-    """Remote/websocket-backed clients expose no Session; they must still work."""
-    client = create_isolated_kernel_client(_FakeKernel(with_session=False))
-
-    assert client is not None
-    assert not hasattr(client, "session")
-
-
-async def _execute(client, code):
-    """Return the execution status, or 'TIMEOUT' when the request never lands."""
-    result = client.execute_interactive(code, output_hook=lambda msg: None, stdin_hook=None)
-    if inspect.isawaitable(result):
-        result = asyncio.ensure_future(result)
-    try:
-        reply = await asyncio.wait_for(result, timeout=EXECUTE_TIMEOUT)
-    except asyncio.TimeoutError:
-        return "TIMEOUT"
-    return reply["content"]["status"]
+def _wait_kernel_idle(server_client: JupyterServerClient, kernel_id: str, timeout: float = 30.0):
+    deadline = time.monotonic() + timeout
+    while server_client.kernels.get_kernel(kernel_id).execution_state != "idle":
+        if time.monotonic() > deadline:
+            raise AssertionError(f"kernel {kernel_id} was not idle within {timeout}s")
+        time.sleep(0.1)
 
 
 @pytest.mark.asyncio
-async def test_second_client_does_not_orphan_a_long_lived_one():
-    """A short-lived client must not evict a long-lived client's ZMQ identity."""
-    manager = AsyncKernelManager(kernel_name="python3")
-    await manager.start_kernel()
-    long_lived = None
-    short_lived = None
+async def test_execute_code_local_does_not_orphan_a_long_lived_client(jupyter_server):
+    """A long-lived client on the same kernel keeps working after execute_code_local."""
+    server_client = JupyterServerClient(base_url=jupyter_server, token=JUPYTER_TOKEN)
+    long_lived = create_jupyter_sandbox_client(
+        server_url=jupyter_server,
+        token=JUPYTER_TOKEN,
+    )
     try:
-        long_lived = manager.client()
-        long_lived.start_channels()
-        await long_lived.wait_for_ready(timeout=EXECUTE_TIMEOUT)
-        assert await _execute(long_lived, "x = 1") == "ok"
+        kernel_id = long_lived.id
+        assert kernel_id
+        _wait_kernel_idle(server_client, kernel_id)
 
-        short_lived = create_isolated_kernel_client(manager)
-        short_lived.start_channels()
-        await short_lived.wait_for_ready(timeout=EXECUTE_TIMEOUT)
-        assert await _execute(short_lived, "y = 2") == "ok"
+        first = long_lived.execute("x = 10")
+        assert first["status"] == "ok"
 
-        # Without the fix this times out: the kernel never receives the request.
-        assert await _execute(long_lived, "z = 3") == "ok"
+        local_outputs = await execute_code_local(
+            serverapp=_ServerAppNoKernelManager(jupyter_server, JUPYTER_TOKEN),
+            notebook_path="",
+            code="y = 32\nprint('from-local')",
+            kernel_id=kernel_id,
+            timeout=30,
+        )
+        assert local_outputs == ["from-local\n"]
+
+        # The long-lived client is still connected and the kernel is still alive.
+        follow_up = long_lived.execute("print(x + y)")
+        assert follow_up["status"] == "ok"
+        assert "42" in "".join(
+            output.get("text", "") for output in follow_up["outputs"]
+        )
     finally:
-        for client in (short_lived, long_lived):
-            if client is not None and client.channels_running:
-                client.stop_channels()
-        await manager.shutdown_kernel(now=True)
+        long_lived.stop()

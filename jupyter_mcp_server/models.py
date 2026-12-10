@@ -2,6 +2,8 @@
 #
 # BSD 3-Clause License
 
+from collections.abc import Collection
+from functools import cache
 from itertools import islice
 from typing import Annotated, Any, Literal
 
@@ -80,6 +82,48 @@ class Cell(BaseModel):
         return True
 
 
+@cache
+def _selector_env() -> Any:
+    """The JSONPath environment selectors are compiled in.
+
+    RFC 9535 only: strict mode turns off python-jsonpath's non-standard
+    extensions (`in`, `contains`, `=~`, keys selectors, ...) so a selector that
+    works here works with any conforming JSONPath implementation. Imported on
+    first use, which keeps it off the server's startup path.
+    """
+    from jsonpath import JSONPathEnvironment
+
+    return JSONPathEnvironment(strict=True)
+
+
+SELECTOR_EXAMPLES = (
+    "code cells containing read_csv: "
+    "$.cells[?@.cell_type == 'code' && search(@.source, 'read_csv')]; "
+    "cells tagged mycustomtag: $.cells[?@.metadata.tags[?@ == 'mycustomtag']]"
+)
+
+
+class CellSelectorError(ValueError):
+    """A `read_notebook` selector that is not valid JSONPath or does not select cells."""
+
+
+def compile_cell_selector(selector: str) -> Any:
+    """Compile an RFC 9535 JSONPath selector, raising CellSelectorError if invalid."""
+    from jsonpath import JSONPathError
+
+    try:
+        return _selector_env().compile(selector)
+    except JSONPathError as e:
+        # The library's message carries a caret diagram of where parsing stopped;
+        # its first line is the reason.
+        reason = str(e).splitlines()[0] if str(e) else type(e).__name__
+        raise CellSelectorError(
+            f"Invalid selector {selector!r}: {reason}. The selector must be an RFC 9535 "
+            f"JSONPath query over the notebook document, selecting elements of $.cells. "
+            f"Examples - {SELECTOR_EXAMPLES}"
+        ) from e
+
+
 class Notebook(BaseModel):
     cells: Annotated[list[Cell], Field(default=[])]
     metadata: Annotated[dict, Field(default={})]
@@ -94,6 +138,63 @@ class Notebook(BaseModel):
         """Support indexing and slicing operations on cells"""
         return self.cells[key]
 
+    def selector_document(self) -> dict[str, Any]:
+        """The notebook as the JSON document a `read_notebook` selector runs against.
+
+        It is shaped like the .ipynb file (nbformat 4), so `$.cells[...]` reads
+        the way the file does, with one normalization: each cell's `source` is a
+        single string even when the notebook stores it as a list of lines, so
+        `search(@.source, ...)` sees the whole cell source.
+        """
+        cells = []
+        for cell in self.cells:
+            entry: dict[str, Any] = {
+                "id": cell.id,
+                "cell_type": cell.cell_type,
+                "metadata": cell.metadata if cell.metadata is not None else {},
+                "source": cell.get_source("readable"),
+            }
+            if cell.cell_type == "code":
+                entry["execution_count"] = cell.execution_count
+                entry["outputs"] = cell.outputs if cell.outputs is not None else []
+            cells.append(entry)
+        return {
+            "cells": cells,
+            "metadata": self.metadata,
+            "nbformat": self.nbformat,
+            "nbformat_minor": self.nbformat_minor,
+        }
+
+    def select_cell_indices(self, selector: str) -> list[int]:
+        """Notebook indices of the cells an RFC 9535 JSONPath selector selects.
+
+        The selector is evaluated against :meth:`selector_document` and must
+        select cells, i.e. nodes at `$['cells'][<index>]`. Indices come back
+        sorted and without duplicates.
+
+        Raises:
+            CellSelectorError: The selector is not valid JSONPath, or it selects
+                something other than a cell (a cell's source, the notebook
+                metadata, ...).
+        """
+        from jsonpath import JSONPathError
+
+        path = compile_cell_selector(selector)
+        indices: set[int] = set()
+        try:
+            for match in path.finditer(self.selector_document()):
+                parts = match.parts
+                if len(parts) != 2 or parts[0] != "cells" or not isinstance(parts[1], int):
+                    raise CellSelectorError(
+                        f"Selector {selector!r} selected {match.path}, which is not a cell. "
+                        f"A selector must select elements of $.cells (the notebook's cells, "
+                        f"as in the .ipynb file), e.g. {SELECTOR_EXAMPLES}"
+                    )
+                indices.add(parts[1])
+        except JSONPathError as e:
+            raise CellSelectorError(f"Could not evaluate selector {selector!r}: {e}") from e
+        return sorted(indices)
+
     def format_output(
         self,
         response_format: Literal["brief", "detailed"] = "brief",
@@ -101,6 +202,7 @@ class Notebook(BaseModel):
         limit: int = 0,
         search: str | None = None,
         cell_type: Literal["code", "markdown", "raw"] | None = None,
+        selected: Collection[int] | None = None,
     ):
         """
         Format notebook output based on response format and range parameters.
@@ -110,6 +212,8 @@ class Notebook(BaseModel):
             limit: Maximum number of cells to show (default: 0 means no limit)
             search: Only show cells whose source contains this text, ignoring case
             cell_type: Only show cells of this type
+            selected: Only show cells at these notebook indices (as returned by
+                :meth:`select_cell_indices`). None means no restriction.
         Returns:
             Formatted output string
         """
@@ -121,14 +225,15 @@ class Notebook(BaseModel):
         # Walk the cells from start_index on, keeping their notebook index, so
         # a filtered listing still shows positions the cell tools accept.
         # limit caps the cells shown, not the cells scanned.
+        selected_set = set(selected) if selected is not None else None
         candidates = (
             (index, cell)
             for index, cell in enumerate(self.cells[start_index:], start=start_index)
-            if cell.matches(search, cell_type)
+            if cell.matches(search, cell_type) and (selected_set is None or index in selected_set)
         )
         cells_to_show = list(islice(candidates, limit or None))
         if len(cells_to_show) == 0:
-            if search or cell_type is not None:
+            if search or cell_type is not None or selected_set is not None:
                 return "No matching cells in the specified range"
             return "No cells in the specified range"
 

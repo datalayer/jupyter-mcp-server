@@ -10,7 +10,7 @@ from typing import Any, Literal
 from jupyter_core.utils import ensure_async
 from jupyter_server_client import JupyterServerClient
 
-from jupyter_mcp_server.models import Notebook
+from jupyter_mcp_server.models import SELECTOR_EXAMPLES, Notebook, compile_cell_selector
 from jupyter_mcp_server.notebook_manager import NotebookManager
 from jupyter_mcp_server.tools._base import BaseTool, ServerMode
 from jupyter_mcp_server.utils import get_notebook_model
@@ -35,6 +35,32 @@ def _describe_matches(
     return f"Cells matching the filters ({', '.join(filters)}): {matching}."
 
 
+def _validate_selector(
+    selector: str | None,
+    search: str | None,
+    cell_type: Literal["code", "markdown", "raw"] | None,
+) -> None:
+    """Reject a selector combined with the other filters, or one that does not parse.
+
+    Done before the notebook is read, so a bad argument fails the same way in
+    every server mode and without touching the document.
+    """
+    if not selector:
+        return
+    if search or cell_type is not None:
+        given = []
+        if search:
+            given.append("search")
+        if cell_type is not None:
+            given.append("cell_type")
+        raise ValueError(
+            f"selector cannot be combined with {' or '.join(given)}: pass either selector "
+            "or search/cell_type. Express the other conditions inside the selector instead, "
+            f"e.g. {SELECTOR_EXAMPLES}"
+        )
+    compile_cell_selector(selector)
+
+
 class ReadNotebookTool(BaseTool):
     """Tool to read a notebook and return index, source content, type, execution count of each cell."""
 
@@ -50,6 +76,7 @@ class ReadNotebookTool(BaseTool):
         limit: int = 20,
         search: str | None = None,
         cell_type: Literal["code", "markdown", "raw"] | None = None,
+        selector: str | None = None,
         **kwargs,
     ) -> str:
         """Execute the read_notebook tool.
@@ -64,11 +91,20 @@ class ReadNotebookTool(BaseTool):
             limit: Maximum number of items to return (0 means no limit)
             search: Only return cells whose source contains this text, ignoring case
             cell_type: Only return cells of this type
+            selector: RFC 9535 JSONPath query over the notebook document (shaped like
+                the .ipynb file, cell sources joined into one string) that selects
+                elements of ``$.cells``. Mutually exclusive with search and cell_type.
             **kwargs: Additional parameters
 
         Returns:
             Formatted table with cell information
+
+        Raises:
+            ValueError: selector is combined with search or cell_type, is not valid
+                JSONPath, or selects something other than cells.
         """
+        _validate_selector(selector, search, cell_type)
+
         if notebook_name not in notebook_manager:
             return f"Notebook '{notebook_name}' is not connected. All currently connected notebooks: {list(notebook_manager.list_all_notebooks().keys())}"
 
@@ -109,8 +145,12 @@ class ReadNotebookTool(BaseTool):
         if start_index >= len(notebook) and not (start_index == 0 and len(notebook) == 0):
             return f"Start index {start_index} is out of range. Notebook has {len(notebook)} cells."
 
+        selected = notebook.select_cell_indices(selector) if selector else None
+
         header = f"Notebook {notebook_name} has {len(notebook)} cells."
-        if search or cell_type is not None:
+        if selected is not None:
+            header += f" Cells matching the selector ({selector!r}): {len(selected)}."
+        elif search or cell_type is not None:
             header += " " + _describe_matches(notebook, search, cell_type)
 
         info_list = [header + "\n"]
@@ -121,6 +161,7 @@ class ReadNotebookTool(BaseTool):
                 limit=limit,
                 search=search,
                 cell_type=cell_type,
+                selected=selected,
             )
         )
 

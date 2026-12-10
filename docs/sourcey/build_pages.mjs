@@ -31,7 +31,7 @@ const cfg = JSON.parse(await readFile(join(HERE, "config-fields.json"), "utf8"))
 
 const GROUPS = [
   ["Connection & server", ["connect_to_jupyter", "list_files", "list_kernels"]],
-  ["Notebooks", ["use_notebook", "list_notebooks", "read_notebook", "restart_notebook", "unuse_notebook"]],
+  ["Notebooks", ["use_notebook", "use_notebook_by_name", "list_notebooks", "read_notebook", "restart_notebook", "unuse_notebook"]],
   ["Cells", ["insert_cell", "read_cell", "edit_cell_source", "overwrite_cell_source", "move_cell", "delete_cell", "clear_cell_output"]],
   ["Execution", ["execute_cell", "insert_execute_code_cell", "execute_code"]],
   ["Sandboxes (extension)", ["launch_sandbox", "list_sandboxes", "use_sandbox", "terminate_sandbox"]],
@@ -215,6 +215,92 @@ for (const prompt of prompts) {
   await emit(`prompts/${prompt.name}.md`, lines);
 }
 
+// -- resource & resource-template pages --------------------------------------
+// The server advertises a capabilities resource and three notebook URI
+// templates that the reference did not document. Everything on these pages
+// comes from the same live snapshot (mcp.json), so CI's regenerate-and-diff
+// check keeps them in step just like the tool pages.
+const resources = spec.resources ?? [];
+const resourceTemplates = spec.resourceTemplates ?? [];
+
+for (const resource of resources) {
+  const lines = [];
+  lines.push(
+    "---",
+    `title: "${resource.name}"`,
+    `description: "${esc(firstSentence(resource.description)).replace(/"/g, '\\"')}"`,
+    "---",
+    ""
+  );
+  lines.push(`# ${resource.name}`, "", String(resource.description ?? "").trim(), "");
+  lines.push("## Read it", "");
+  lines.push("```json");
+  lines.push(
+    JSON.stringify(
+      { jsonrpc: "2.0", id: 1, method: "resources/read", params: { uri: resource.uri } },
+      null,
+      2
+    ),
+    "```",
+    ""
+  );
+  if (resource.mimeType) lines.push(`MIME type: \`${resource.mimeType}\``, "");
+  lines.push(
+    "## Source",
+    "",
+    `Served by the host as a server resource with URI \`${resource.uri}\` — ` +
+      `see [jupyter_mcp_server/server.py](${BLOB}/jupyter_mcp_server/server.py).`,
+    ""
+  );
+  await emit(`resources/${resource.name}.md`, lines);
+}
+
+for (const template of resourceTemplates) {
+  const lines = [];
+  lines.push(
+    "---",
+    `title: "${template.name}"`,
+    `description: "${esc(firstSentence(template.description)).replace(/"/g, '\\"')}"`,
+    "---",
+    ""
+  );
+  lines.push(`# ${template.name}`, "", String(template.description ?? "").trim(), "");
+  lines.push("## URI template", "", `\`${template.uriTemplate}\``, "");
+  if (template.mimeType) lines.push(`MIME type: \`${template.mimeType}\``, "");
+  const ann = template.annotations ?? {};
+  if (ann.audience?.length) {
+    lines.push(`Intended audience: ${ann.audience.map((a) => `\`${a}\``).join(", ")}.`, "");
+  }
+  const cacheMeta = template._meta?.["io.modelcontextprotocol/cache"];
+  if (cacheMeta?.ttlMs !== undefined) {
+    lines.push(`Cacheable for ${cacheMeta.ttlMs / 1000}s (${cacheMeta.cacheScope} scope).`, "");
+  }
+  lines.push("## Read it", "");
+  lines.push("```json");
+  lines.push(
+    JSON.stringify(
+      {
+        jsonrpc: "2.0",
+        id: 1,
+        method: "resources/read",
+        params: { uri: template.uriTemplate.replace(/\{[^}]+\}/g, "example") },
+      },
+      null,
+      2
+    ),
+    "```",
+    ""
+  );
+  lines.push(
+    "## Source",
+    "",
+    `Registered as a resource template \`${template.uriTemplate}\` — ` +
+      `see [jupyter_mcp_server/server.py](${BLOB}/jupyter_mcp_server/server.py).`,
+    ""
+  );
+  await emit(`resources/${template.name}.md`, lines);
+}
+
 // -- configuration page -----------------------------------------------------
 {
   const lines = [];
@@ -289,6 +375,25 @@ for (const prompt of prompts) {
     lines.push(`| [\`${p.name}\`](${urlOf("prompts", p.name)}) | ${esc(firstSentence(p.description))} |`);
   }
   lines.push("");
+
+  const resources = spec.resources ?? [];
+  const resourceTemplates = spec.resourceTemplates ?? [];
+  if (resources.length) {
+    lines.push("## Resources", "");
+    lines.push("| Resource | URI | Description |", "| --- | --- | --- |");
+    for (const r of resources) {
+      lines.push(`| [\`${r.name}\`](${urlOf("resources", r.name)}) | \`${r.uri}\` | ${esc(firstSentence(r.description))} |`);
+    }
+    lines.push("");
+  }
+  if (resourceTemplates.length) {
+    lines.push("## Resource templates", "");
+    lines.push("| Template | URI template | Description |", "| --- | --- | --- |");
+    for (const t of resourceTemplates) {
+      lines.push(`| [\`${t.name}\`](${urlOf("resources", t.name)}) | \`${t.uriTemplate}\` | ${esc(firstSentence(t.description))} |`);
+    }
+    lines.push("");
+  }
   lines.push("## About these docs", "");
   lines.push(
     "Generated with [Sourcey](https://www.npmjs.com/package/sourcey) from an " +
