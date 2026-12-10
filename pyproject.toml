@@ -35,6 +35,7 @@ dependencies = [
     "mcp[cli]>=2,<3",
     "pycrdt>=0.14.3",
     "pydantic",
+    "python-jsonpath>=2.0,<3",
     "uvicorn",
     "typer",
     "fastapi",
