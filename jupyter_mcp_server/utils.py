@@ -724,13 +724,18 @@ def format_TSV(headers: list[str], rows: list[list[str]]) -> str:
     if not headers or not rows:
         return "No data to display"
 
+    def field(value: Any) -> str:
+        # A tab or line break inside a value (a tab-indented first line, a
+        # CRLF notebook's trailing "\r") would add a column or a row.
+        return str(value).replace("\t", " ").replace("\r", " ").replace("\n", " ")
+
     result = []
 
-    header_row = "\t".join(headers)
+    header_row = "\t".join(field(header) for header in headers)
     result.append(header_row)
 
     for row in rows:
-        data_row = "\t".join(str(cell) for cell in row)
+        data_row = "\t".join(field(cell) for cell in row)
         result.append(data_row)
 
     return "\n".join(result)
