@@ -19,6 +19,7 @@ from jupyter_mcp_server.utils import (
     resolve_notebook_connection,
     resolve_notebook_path,
 )
+from jupyter_mcp_server.utils import absolutize_under_root
 
 
 class ReadCellTool(BaseTool):
@@ -71,7 +72,7 @@ class ReadCellTool(BaseTool):
             serverapp = context.serverapp
             ydoc_path = notebook_path
             if serverapp and not Path(ydoc_path).is_absolute():
-                ydoc_path = str(Path(serverapp.root_dir) / ydoc_path)
+                ydoc_path = absolutize_under_root(serverapp, ydoc_path)
 
             nb_model = await get_notebook_model(serverapp, ydoc_path) if serverapp else None
             if nb_model:

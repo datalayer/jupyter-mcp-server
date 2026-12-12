@@ -18,6 +18,7 @@ from jupyter_mcp_server.utils import (
     resolve_notebook_connection,
     resolve_notebook_path,
 )
+from jupyter_mcp_server.utils import absolutize_under_root
 
 
 class DeleteCellTool(BaseTool):
@@ -191,10 +192,9 @@ class DeleteCellTool(BaseTool):
             serverapp = context.serverapp
             notebook_path, _ = resolve_notebook_path(notebook_manager, notebook_name)
 
-            # Resolve to absolute path
-            if serverapp and not Path(notebook_path).is_absolute():
-                root_dir = serverapp.root_dir
-                notebook_path = str(Path(root_dir) / notebook_path)
+            # Resolve to absolute path and enforce containment under root_dir
+            if serverapp:
+                notebook_path = absolutize_under_root(serverapp, notebook_path)
 
             if serverapp:
                 # Try YDoc approach first

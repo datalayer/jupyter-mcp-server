@@ -34,6 +34,7 @@ from jupyter_mcp_server.utils import (
     track_pending_execution,
     wait_for_code_sandbox_idle,
 )
+from jupyter_mcp_server.utils import absolutize_under_root
 
 logger = logging.getLogger(__name__)
 
@@ -290,10 +291,9 @@ class ExecuteCellTool(BaseTool):
                 notebook_manager, notebook_name
             )
 
-            # Resolve to absolute path
-            if notebook_path and serverapp and not Path(notebook_path).is_absolute():
-                root_dir = serverapp.root_dir
-                notebook_path = str(Path(root_dir) / notebook_path)
+            # Resolve to absolute path and enforce containment under root_dir
+            if notebook_path and serverapp:
+                notebook_path = absolutize_under_root(serverapp, notebook_path)
 
             # Start or rebind when notebook context has no kernel, or points to
             # a stale/cullled kernel id.

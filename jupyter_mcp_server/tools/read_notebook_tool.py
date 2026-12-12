@@ -14,6 +14,7 @@ from jupyter_mcp_server.models import SELECTOR_EXAMPLES, Notebook, compile_cell_
 from jupyter_mcp_server.notebook_manager import NotebookManager
 from jupyter_mcp_server.tools._base import BaseTool, ServerMode
 from jupyter_mcp_server.utils import get_notebook_model
+from jupyter_mcp_server.utils import absolutize_under_root
 
 
 def _describe_matches(
@@ -120,7 +121,7 @@ class ReadNotebookTool(BaseTool):
             serverapp = context.serverapp
             ydoc_path = notebook_path
             if serverapp and not Path(ydoc_path).is_absolute():
-                ydoc_path = str(Path(serverapp.root_dir) / ydoc_path)
+                ydoc_path = absolutize_under_root(serverapp, ydoc_path)
 
             nb_model = await get_notebook_model(serverapp, ydoc_path) if serverapp else None
             if nb_model:

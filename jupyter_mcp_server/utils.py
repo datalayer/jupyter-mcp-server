@@ -9,6 +9,7 @@ import os
 import re
 import time
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any, cast
 
 from code_sandboxes import CodeSandboxClient
@@ -112,6 +113,37 @@ def get_current_notebook_context(notebook_manager=None):
             kernel_id = config.code_sandbox_id
 
     return notebook_path, kernel_id
+
+
+def absolutize_under_root(serverapp: Any, notebook_path: str) -> str:
+    """Join *notebook_path* onto ``serverapp.root_dir`` and enforce containment.
+
+    ``Path(root) / notebook_path`` silently returns *notebook_path* unchanged when
+    it is absolute, and ``../`` segments can escape as well - so LLM-supplied
+    POSIX/Windows absolute paths were read and written OUTSIDE the Jupyter server
+    root by the raw file-operation fallbacks (GHSA-wm9g-55r6-qgxx). This helper
+    resolves the joined path and refuses anything that lands outside the root.
+
+    Raises:
+        ValueError: when the joined path escapes ``serverapp.root_dir``.
+    """
+    if serverapp is None or getattr(serverapp, "root_dir", None) is None:
+        return notebook_path
+
+    root = Path(serverapp.root_dir)
+    joined = root / notebook_path
+    try:
+        resolved = joined.resolve()
+    except OSError:  # e.g. symlink loop: fall back to a lexical normalization
+        resolved = Path(os.path.normpath(str(joined)))
+
+    root_resolved = root.resolve()
+    if not resolved.is_relative_to(root_resolved):
+        raise ValueError(
+            f"notebook_path {notebook_path!r} resolves to {resolved!s}, outside "
+            f"the Jupyter server root {root_resolved!s}; refusing to operate."
+        )
+    return str(resolved)
 
 
 def resolve_notebook_path(notebook_manager=None, notebook_name: str | None = None):

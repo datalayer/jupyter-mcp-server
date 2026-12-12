@@ -41,6 +41,7 @@ from typing import Any
 from jupyter_core.utils import ensure_async
 
 from jupyter_mcp_server.models import Notebook
+from jupyter_mcp_server.utils import absolutize_under_root
 
 logger = logging.getLogger(__name__)
 
@@ -200,7 +201,7 @@ async def _read_notebook_locally(
 
     ydoc_path = notebook_path
     if serverapp and not Path(ydoc_path).is_absolute():
-        ydoc_path = str(Path(serverapp.root_dir) / ydoc_path)
+        ydoc_path = absolutize_under_root(serverapp, ydoc_path)
 
     nb_model = await get_notebook_model(serverapp, ydoc_path) if serverapp else None
     if nb_model:

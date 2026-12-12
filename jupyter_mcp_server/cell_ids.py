@@ -33,6 +33,7 @@ from pathlib import Path
 from typing import Any
 
 from jupyter_mcp_server.results import add_meta, note_cell
+from jupyter_mcp_server.utils import absolutize_under_root
 
 logger = logging.getLogger(__name__)
 
@@ -94,7 +95,7 @@ async def cell_ids(
         serverapp = get_server_context().serverapp
         notebook_path, _ = resolve_notebook_path(notebook_manager, notebook_name)
         if serverapp and not Path(notebook_path).is_absolute():
-            notebook_path = str(Path(serverapp.root_dir) / notebook_path)
+            notebook_path = absolutize_under_root(serverapp, notebook_path)
         if serverapp:
             model = await get_notebook_model(serverapp, notebook_path)
             if model is not None:
