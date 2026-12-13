@@ -521,7 +521,11 @@ def do_start(
             else "each client is given an Mcp-Session-Id",
         )
         uvicorn.run(
-            mcp.streamable_http_app(stateless_http=stateless),
+            # mcp 2 assumes 127.0.0.1 when no host is given and then accepts
+            # only localhost Host headers, so a server bound to 0.0.0.0 or a
+            # LAN address answered every remote request with 421. Build the
+            # app for the address it is actually served on.
+            mcp.streamable_http_app(stateless_http=stateless, host=host),
             host=host,
             port=port,
         )
