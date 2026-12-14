@@ -1,0 +1,77 @@
+# Floo Code Sandbox
+
+The Jupyter MCP Server can execute code in a [Floo](https://getfloo.com)
+sandbox, an isolated cloud environment whose files live in a workspace, so
+reading and editing them needs no machine, and a micro-VM attaches only
+while a command runs. Unlike the other cloud providers on this page, Floo is
+not a `code-sandboxes` engine: the provider lives in the sandboxes extension
+itself (`jupyter_mcp_sandboxes.floo`), on the
+[floo-sandbox](https://pypi.org/project/floo-sandbox/) Python SDK, and is
+wrapped in the same variant-neutral client as every other engine.
+
+## Requirements
+
+Install the Floo extra:
+
+```bash
+pip install "jupyter-mcp-server[floo]"
+```
+
+Provide credentials through environment variables:
+
+| Environment variable | Description |
+|----------------------|-------------|
+| `FLOO_API_KEY` | Floo API key (the name the floo-sandbox SDK reads) |
+| `FLOO_KEY` | The same Floo API key, accepted as an alias |
+| `FLOO_ORG_ID` | Org the sandbox is created in, required when the key belongs to a person rather than to one org |
+
+Floo offers a 7-day free trial.
+
+## Configuration
+
+Select the Floo engine with `SANDBOX_VARIANT=floo`:
+
+```bash
+SANDBOX_VARIANT=floo
+FLOO_API_KEY=<redacted>
+```
+
+Or via the command line:
+
+```bash
+jupyter mcp start \
+  --transport streamable-http \
+  --sandbox-variant floo \
+  --port 4040
+```
+
+The sandbox is created on a Floo app named `jupyter-mcp-server` (created if
+missing). Naming a sandbox environment selects a different Floo app:
+`SANDBOX_ENVIRONMENT=my-app` creates the sandbox on the app `my-app`.
+
+MCP client configuration:
+
+```json
+{
+  "mcpServers": {
+    "jupyter": {
+      "command": "uvx",
+      "args": ["jupyter-mcp-server@latest"],
+      "env": {
+        "SANDBOX_VARIANT": "floo",
+        "FLOO_API_KEY": "your-floo-api-key"
+      }
+    }
+  }
+}
+```
+
+:::note
+
+Each execution runs in a fresh `python3 -c` process, so Python variables,
+imports and definitions do not persist across executions. Files written to
+the sandbox do persist, because the sandbox keeps its workspace between
+machines. Rich display data (figures, HTML) is not returned; outputs come
+back as text, with the exit code.
+
+:::
