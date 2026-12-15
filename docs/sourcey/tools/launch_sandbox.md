@@ -18,7 +18,7 @@ MCP_SERVER and JUPYTER_SERVER modes.
 | Parameter | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `sandbox_name` | string | yes | — | Unique sandbox identifier used by list/use/terminate tools |
-| `variant` | `eval` · `docker` · `jupyter-server` · `datalayer` · `daytona` · `e2b` · `coreweave` · `cloudflare` · `google-colab` · `kaggle` · `monty` · `modal` \| null | no | `null` | Sandbox variant to launch. If omitted, defaults to configured SANDBOX_VARIANT when it is not jupyter-server; otherwise falls back to eval. |
+| `variant` | `eval` · `docker` · `jupyter-server` · `datalayer` · `daytona` · `e2b` · `coreweave` · `cloudflare` · `google-colab` · `kaggle` · `monty` · `modal` \| null | no | `null` | Sandbox variant to launch. If omitted, defaults to the configured SANDBOX_VARIANT. The in-process variants (eval, monty) are only available when the operator configured them. |
 | `timeout` | integer | no | `60` | Default execution timeout in seconds for this sandbox |
 | `environment` | string \| null | no | `null` | Optional sandbox environment name (common for datalayer/modal variants). On the datalayer variant this is a platform environment by name, such as ai-agents-env, or an environment somebody built, written 'account/name' — the account being a person's handle or an organization's. |
 | `environment_version` | string \| integer \| null | no | `null` | Which version of an 'account/name' environment to launch: its number, such as 3, or a version uid. Leave it unset to get the version its owner promoted, which is what you want unless you were asked for a particular one. Only the datalayer variant has versions; naming one for any other variant is refused rather than quietly ignored. |

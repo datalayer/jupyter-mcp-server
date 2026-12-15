@@ -28,6 +28,8 @@ from jupyter_mcp_sandboxes.tools import (
     TerminateSandboxTool,
     UseSandboxTool,
 )
+from jupyter_mcp_server.capabilities import JUPYTER_CONNECT
+from jupyter_mcp_server.capabilities import enabled as capabilities_enabled
 from jupyter_mcp_server.config import JUPYTER_SERVER_VARIANT, get_config
 from jupyter_mcp_server.extensions import JupyterMCPExtension
 from jupyter_mcp_server.hooks import with_hooks
@@ -94,6 +96,64 @@ TERMINATE_SANDBOX_ANNOTATIONS = ToolAnnotations(
     openWorldHint=False,
 )
 
+
+
+
+#: Variants that run code inside the MCP server process itself, with its
+#: environment (MCP_TOKEN, the Jupyter token, provider keys). Only an operator
+#: who configured one as SANDBOX_VARIANT gets one; a caller cannot pick it.
+IN_PROCESS_VARIANTS = frozenset({"eval", "monty"})
+
+
+def resolve_launch_variant(
+    variant: str | None,
+    configured_variant: str | None,
+    *,
+    server_url: str | None = None,
+    kernel_id: str | None = None,
+    proxy_token: str | None = None,
+    channels_url: str | None = None,
+) -> str:
+    """The variant `launch_sandbox` may start, or a refusal saying why not.
+
+    Two things a caller must not be able to do without the operator opting in
+    (GHSA-qqgh-px6p-h8fm):
+
+    - point the server at an endpoint of its choosing. That is the repoint
+      `connect_to_jupyter` keeps behind the `jupyter.connect` capability, and
+      a sandbox the server then routes `execute_code` to is the same repoint;
+    - run code inside the MCP server process (`eval`, `monty`), which reads
+      the server's own environment and secrets instead of a kernel's.
+    """
+    if any(value not in (None, "") for value in (server_url, kernel_id, proxy_token, channels_url)):
+        if not capabilities_enabled(JUPYTER_CONNECT):
+            raise PermissionError(
+                "launch_sandbox: connecting a sandbox to a caller-supplied endpoint "
+                "(server_url, kernel_id, proxy_token or channels_url) needs the "
+                "'jupyter.connect' capability, which is disabled by default. Enable it "
+                "with '--capability jupyter.connect' (or "
+                "JUPYTER_MCP_CAPABILITIES=jupyter.connect)."
+            )
+
+    configured = normalize_variant(configured_variant) if configured_variant else None
+    if variant is None:
+        if configured is None or configured == JUPYTER_SERVER_VARIANT:
+            raise PermissionError(
+                "launch_sandbox: no sandbox variant is configured. Pass a variant, or "
+                "set SANDBOX_VARIANT. An in-process variant (eval, monty) is no longer "
+                "chosen implicitly: it runs code inside the MCP server process."
+            )
+        resolved = configured_variant
+    else:
+        resolved = variant
+
+    if normalize_variant(resolved) in IN_PROCESS_VARIANTS and normalize_variant(resolved) != configured:
+        raise PermissionError(
+            f"launch_sandbox: the '{resolved}' variant runs code inside the MCP server "
+            "process and is only available when the operator configures it as "
+            f"SANDBOX_VARIANT={resolved}."
+        )
+    return resolved
 
 
 class SandboxesExtension(JupyterMCPExtension):
@@ -297,9 +357,9 @@ class SandboxesExtension(JupyterMCPExtension):
                 | None,
                 Field(
                     description=(
-                        "Sandbox variant to launch. If omitted, defaults to configured "
-                        "SANDBOX_VARIANT when it is not jupyter-server; otherwise "
-                        "falls back to eval."
+                        "Sandbox variant to launch. If omitted, defaults to the configured "
+                        "SANDBOX_VARIANT. The in-process variants (eval, monty) are only "
+                        "available when the operator configured them."
                     )
                 ),
             ] = None,
@@ -421,15 +481,15 @@ class SandboxesExtension(JupyterMCPExtension):
             (as an alternative to notebook-bound kernel execution). Works in both
             MCP_SERVER and JUPYTER_SERVER modes.
             """
-            configured_variant = get_config().sandbox_variant
-            # The configured variant, unless it is the Jupyter Server this
-            # server already talks to: launching a sandbox to reach that is
-            # not launching a sandbox, so `eval` stands in as the one that
-            # needs nothing.
-            resolved_variant = variant or (
-                configured_variant
-                if normalize_variant(configured_variant) != JUPYTER_SERVER_VARIANT
-                else "eval"
+            # Caller-chosen endpoints and in-process variants are operator
+            # decisions (GHSA-qqgh-px6p-h8fm): see resolve_launch_variant.
+            resolved_variant = resolve_launch_variant(
+                variant,
+                get_config().sandbox_variant,
+                server_url=server_url,
+                kernel_id=kernel_id,
+                proxy_token=proxy_token,
+                channels_url=channels_url,
             )
 
             return await safe_notebook_operation(
