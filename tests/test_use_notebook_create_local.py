@@ -126,3 +126,49 @@ async def test_create_starts_the_kernel_in_the_notebook_directory():
     )
 
     assert kernel_manager.start_kernel_calls == ["projects/demo/notebook.ipynb"]
+
+
+@pytest.mark.asyncio
+async def test_create_with_an_unknown_kernel_id_creates_no_notebook():
+    """A kernel_id the kernel manager does not know is refused before the file
+    is written, so no ghost notebook is left to block the retry (#532)."""
+    events = []
+    contents_manager = RecordingContentsManager(events)
+    kernel_manager = RecordingKernelManager(events)
+    kernel_manager.get_kernel = lambda kernel_id: None
+
+    reply = await UseNotebookTool().execute(
+        mode=ServerMode.JUPYTER_SERVER,
+        contents_manager=contents_manager,
+        kernel_manager=kernel_manager,
+        session_manager=RecordingSessionManager(events),
+        notebook_manager=NotebookManager(),
+        notebook_name="nb",
+        notebook_path="nb.ipynb",
+        use_mode="create",
+        kernel_id="does-not-exist",
+    )
+
+    assert "not found" in reply
+    assert contents_manager.new_calls == []
+    assert events == []
+
+
+@pytest.mark.asyncio
+async def test_create_with_a_known_kernel_id_still_creates_the_notebook():
+    events = []
+    contents_manager = RecordingContentsManager(events)
+
+    await UseNotebookTool().execute(
+        mode=ServerMode.JUPYTER_SERVER,
+        contents_manager=contents_manager,
+        kernel_manager=RecordingKernelManager(events),
+        session_manager=RecordingSessionManager(events),
+        notebook_manager=NotebookManager(),
+        notebook_name="nb",
+        notebook_path="nb.ipynb",
+        use_mode="create",
+        kernel_id="kernel-1",
+    )
+
+    assert [path for _model, path in contents_manager.new_calls] == ["nb.ipynb"]
