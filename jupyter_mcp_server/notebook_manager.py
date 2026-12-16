@@ -339,11 +339,22 @@ class NotebookManager:
                 notebook_data = self._notebooks[name]
                 is_local = notebook_data.get("is_local", False)
                 code_sandbox = notebook_data["code_sandbox"]
+                sandbox_id = self.get_code_sandbox_id(name)
 
                 # Only stop the sandbox if it's an HTTP sandbox client (MCP_SERVER
-                # mode). In JUPYTER_SERVER mode it is just metadata; the kernel
-                # itself is managed by the local kernel manager.
-                if not is_local and code_sandbox and hasattr(code_sandbox, "stop"):
+                # mode) and no other managed notebook still shares the same kernel.
+                # In JUPYTER_SERVER mode it is just metadata; the kernel itself is
+                # managed by the local kernel manager.
+                shared_with_other = sandbox_id is not None and any(
+                    other_name != name and self.get_code_sandbox_id(other_name) == sandbox_id
+                    for other_name in self._notebooks
+                )
+                if (
+                    not is_local
+                    and not shared_with_other
+                    and code_sandbox
+                    and hasattr(code_sandbox, "stop")
+                ):
                     code_sandbox.stop()
             except Exception:
                 # Ignore errors during code sandbox cleanup
