@@ -236,6 +236,68 @@ For deployments requiring separate document storage and code sandbox execution:
 
 For advanced configurations with separate document storage and code sandbox execution, see the [complete configuration examples](/operations/configuration#configuration-examples).
 
+## GitHub Copilot coding agent
+
+Copilot starts Jupyter MCP Server on its GitHub Actions runner and communicates with it over STDIO. The MCP server connects to Jupyter over the network. Here, `localhost` refers to the runner, so use a Jupyter server the runner can reach over HTTPS. Allow access to its host in the agent firewall if needed.
+
+### Install uv on the runner
+
+Add `.github/workflows/copilot-setup-steps.yml` to your repository's default branch. Copilot runs the `copilot-setup-steps` job before starting MCP servers. This makes `uvx` available to launch the published `jupyter-mcp-server` package.
+
+```yaml
+name: Copilot setup steps
+on: workflow_dispatch
+
+jobs:
+  copilot-setup-steps:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: astral-sh/setup-uv@v6
+      - run: uvx --version
+```
+
+See GitHub's guide to [customizing the development environment for Copilot coding agent](https://docs.github.com/en/copilot/how-tos/use-copilot-agents/coding-agent/customize-the-agent-environment).
+
+### Configure the repository
+
+Under **Settings → Environments**, create or open the `copilot` environment. Add two **environment secrets** with the required `COPILOT_MCP_` prefix.
+
+| Secret | Value |
+| --- | --- |
+| `COPILOT_MCP_JUPYTER_URL` | Jupyter base URL, such as `https://jupyter.example.org`, without a token |
+| `COPILOT_MCP_JUPYTER_TOKEN` | Token for a dedicated Jupyter account with the minimum access needed |
+
+Under **Settings → Copilot → Coding agent**, paste the following into **MCP configuration** and save. If you already have servers configured, merge the `jupyter` entry into `mcpServers`. Copilot maps the secret names in `env` to the environment variables that Jupyter MCP Server reads. Keep secret values out of the configuration and workflow.
+
+```json
+{
+  "mcpServers": {
+    "jupyter": {
+      "type": "local",
+      "command": "uvx",
+      "args": ["jupyter-mcp-server@latest"],
+      "env": {
+        "JUPYTER_URL": "COPILOT_MCP_JUPYTER_URL",
+        "JUPYTER_TOKEN": "COPILOT_MCP_JUPYTER_TOKEN"
+      },
+      "tools": ["list_files"]
+    }
+  }
+}
+```
+
+See GitHub's [MCP configuration guide for Copilot coding agent](https://docs.github.com/en/copilot/how-tos/use-copilot-agents/coding-agent/extend-coding-agent-with-mcp).
+
+Copilot can invoke allowed tools without confirmation. Start with `list_files`, which exposes file and directory names. Adding `insert_cell` requires write access and lets the agent change saved notebooks. Adding `execute_cell` requires kernel access and lets code read files, use credentials and contact services available to the kernel. Use an isolated Jupyter environment before granting these permissions.
+
+### Test the connection
+
+1. In a disposable repository with Copilot coding agent enabled, run **Copilot setup steps** from the **Actions** tab. Confirm `uvx --version` succeeds.
+2. Put `copilot-check.ipynb` in the Jupyter server's root directory. Start a new agent task and ask Copilot to call Jupyter's `list_files` with `path` set to `""` and `pattern` set to `"copilot-check.ipynb"`.
+3. Check the agent session for discovery of `list_files` and confirm the tool result includes `copilot-check.ipynb`. Verify that the committed workflow, repository MCP configuration and workflow logs contain no secret values.
+
 ## Troubleshooting
 
 ### Common Issues
