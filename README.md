@@ -24,7 +24,7 @@
 
 </div>
 
-📖 [Documentation](https://jupyter-mcp-server.datalayer.tech)  ·  🔧 [Tools](https://jupyter-mcp-server.datalayer.tech/mcp)  ·  💬 [Community](https://jupyter-mcp-server.datalayer.tech/community)
+📖 [Documentation](https://jupyter-mcp-server.datalayer.tech) &nbsp;·&nbsp; 🔧 [Tools](https://jupyter-mcp-server.datalayer.tech/mcp) &nbsp;·&nbsp; 💬 [Community](https://jupyter-mcp-server.datalayer.tech/community)
 
 [![HOT NEWS](https://img.shields.io/badge/%F0%9F%94%A5%20HOT%20NEWS-Hosted%20MCP%20is%20live-E74C3C?style=for-the-badge&labelColor=922B21)](https://datalayer.ai)
 
@@ -49,7 +49,7 @@ on the server after the agent disconnects.
 
 → [**Datalayer plugin for Claude Code**](https://github.com/datalayer/jupyter-mcp-server/tree/main/extensions/claude-plugin)
 
-______________________________________________________________________
+---
 
 **Free and open source, BSD 3-Clause** — point it at any Jupyter you already run, local or
 JupyterHub, no account needed.
@@ -60,7 +60,7 @@ working on your data when your laptop does not.
 
 [![Discover Datalayer](https://img.shields.io/badge/%E2%86%92%20Discover%20Datalayer-datalayer.ai-1ABC9C?style=for-the-badge&labelColor=0E7C6B)](https://datalayer.ai)
 
-______________________________________________________________________
+---
 
 [![New: OAuth 2.1](https://img.shields.io/badge/%F0%9F%94%90%20New-OAuth%202.1%20sign--in-2E86C1?style=for-the-badge&labelColor=1B4F72)](https://jupyter-mcp-server.datalayer.tech/security/oauth)
 
@@ -83,10 +83,10 @@ Personal access tokens keep working, and remain the simpler path for a CLI or a 
 `jupyter` was renamed to `jupyter-server` in `code-sandboxes` 1.1.1, and the two packages
 have to agree on the name.
 
-| Your `jupyter-mcp-server` | Install                   |
-| ------------------------- | ------------------------- |
-| **>= 1.5.0**              | `code-sandboxes >= 1.1.1` |
-| **< 1.5.0**               | `code-sandboxes <= 1.0.9` |
+| Your `jupyter-mcp-server` | Install                    |
+| ------------------------- | -------------------------- |
+| **>= 1.5.0**              | `code-sandboxes >= 1.1.1`  |
+| **< 1.5.0**               | `code-sandboxes <= 1.0.9`  |
 
 ```bash
 # On 1.5.0 or later
@@ -100,7 +100,7 @@ An older server with a newer `code-sandboxes` installs cleanly and then fails on
 first execution with `Unknown sandbox variant: jupyter`.
 → [**Release notes**](https://jupyter-mcp-server.datalayer.tech/releases)
 
-______________________________________________________________________
+---
 
 [![Built on MCP 2 in v2.0.0](https://img.shields.io/badge/%F0%9F%9A%80%20Built%20on%20MCP%202%20in-v2.0.0-1ABC9C?style=for-the-badge&labelColor=0B6E4F)](https://github.com/datalayer/jupyter-mcp-server/releases#release-v2.0.0)
 
@@ -109,8 +109,8 @@ ______________________________________________________________________
 configure the server, in the tools, or for the MCP clients connecting to it — the protocol
 is negotiated with each client as before. What changes is the Python environment:
 
-| Your `jupyter-mcp-server` | `mcp` SDK  |
-| ------------------------- | ---------- |
+| Your `jupyter-mcp-server` | `mcp` SDK |
+| ------------------------- | --------- |
 | **>= 2.0.0**              | `mcp >= 2` |
 | **< 2.0.0**               | `mcp < 2`  |
 
@@ -120,7 +120,7 @@ moves. Writing an extension or a custom token verifier against the SDK? See the
 [release notes](https://jupyter-mcp-server.datalayer.tech/releases) for the renamed
 imports.
 
-______________________________________________________________________
+---
 
 [![Renamed in v1.3.2](https://img.shields.io/badge/%F0%9F%94%84%20Renamed%20in-v1.3.2-D35400?style=for-the-badge&labelColor=7E3F14)](https://github.com/datalayer/jupyter-mcp-server/releases#release-v1.3.2)
 
@@ -136,7 +136,7 @@ Nothing breaks in v1.3.2: `--provider` is still accepted as an alias, `PROVIDER`
 read, and a `/connect` payload carrying `"provider"` is still understood. Move to the new
 names when convenient — the old ones are deprecated, not removed.
 
-______________________________________________________________________
+---
 
 <div align="center">
 
@@ -221,7 +221,7 @@ For comprehensive setup instructions—including `Streamable HTTP` transport, ru
 pip install jupyterlab jupyter-collaboration jupyter-mcp-tools ipykernel
 ```
 
-______________________________________________________________________
+---
 
 ![Tip](https://img.shields.io/badge/%F0%9F%92%A1-Tip-1ABC9C?style=for-the-badge&labelColor=0E7C6B)
 
@@ -234,7 +234,7 @@ To confirm your environment is correctly configured:
 
 This automatic saving behavior confirms that the real-time collaboration features are working properly, which is essential for MCP server integration.
 
-______________________________________________________________________
+---
 
 ### 2. Start JupyterLab
 
@@ -243,13 +243,13 @@ ______________________________________________________________________
 jupyter lab --port 8888 --IdentityProvider.token MY_TOKEN --ip 0.0.0.0
 ```
 
-______________________________________________________________________
+---
 
 ![Note](https://img.shields.io/badge/%E2%84%B9%EF%B8%8F-Note-3498DB?style=for-the-badge&labelColor=1B5E8A)
 
 If you are running notebooks through JupyterHub instead of JupyterLab as above, refer to our [JupyterHub setup guide](https://jupyter-mcp-server.datalayer.tech/code-sandboxes/jupyterhub).
 
-______________________________________________________________________
+---
 
 ### 3. Configure Your Preferred MCP Client
 
@@ -345,7 +345,7 @@ Then, configure your client:
 
 </details>
 
-______________________________________________________________________
+---
 
 ![Tip](https://img.shields.io/badge/%F0%9F%92%A1-Tip-1ABC9C?style=for-the-badge&labelColor=0E7C6B)
 
@@ -355,7 +355,7 @@ ______________________________________________________________________
 1. **Notebook Path**: The `DOCUMENT_ID` parameter specifies the path to the notebook the MCP client default to connect. It should be relative to the directory where JupyterLab was started. If you omit `DOCUMENT_ID`, the MCP client can automatically list all available notebooks on the Jupyter server, allowing you to select one interactively via your prompts.
 1. **Image Output**: Set `ALLOW_IMG_OUTPUT` to `false` if your LLM does not support mutimodel understanding.
 
-______________________________________________________________________
+---
 
 For detailed instructions on configuring various MCP clients—including [Claude Desktop](https://datalayer.ai/docs/mcp-clients/claude-desktop), [VS Code](https://datalayer.ai/docs/mcp-clients/vscode), [Cursor](https://datalayer.ai/docs/mcp-clients/cursor), [Cline](https://datalayer.ai/docs/mcp-clients/cline), and [Windsurf](https://datalayer.ai/docs/mcp-clients/windsurf) — see [MCP Client Configuration](https://jupyter-mcp-server.datalayer.tech/getting_started#mcp-client-configuration).
 
@@ -375,19 +375,19 @@ To expose sandbox lifecycle tools (`launch_sandbox`, `list_sandboxes`,
 `use_sandbox`, `terminate_sandbox`) or run any non-`jupyter-server` sandbox variant,
 install it with `pip install jupyter_mcp_sandboxes`.
 
-| Engine                   | `SANDBOX_VARIANT` | Extra install                    | Key variables                                                         | Docs                                                                             |
-| ------------------------ | ----------------- | -------------------------------- | --------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
-| Jupyter Server (default) | `jupyter-server`  | —                                | `JUPYTER_URL`, `JUPYTER_TOKEN`                                        | [Setup](https://jupyter-mcp-server.datalayer.tech/code-sandboxes/jupyter-server) |
-| JupyterHub               | `jupyter-server`  | —                                | `CODE_SANDBOX_URL`, `CODE_SANDBOX_TOKEN`                              | [Setup](https://jupyter-mcp-server.datalayer.tech/code-sandboxes/jupyterhub)     |
-| Datalayer                | `datalayer`       | `jupyter-mcp-server[datalayer]`  | `CODE_SANDBOX_URL`, `CODE_SANDBOX_TOKEN`, `SANDBOX_ENVIRONMENT`       | [Setup](https://jupyter-mcp-server.datalayer.tech/code-sandboxes/datalayer)      |
-| Kaggle                   | `kaggle`          | `jupyter-mcp-server[kaggle]`     | Kaggle credentials, or `CODE_SANDBOX_URL` for interactive mode        | [Setup](https://jupyter-mcp-server.datalayer.tech/code-sandboxes/kaggle)         |
-| Google Colab             | `google-colab`    | `jupyter-mcp-server`             | `CODE_SANDBOX_URL`, `CODE_SANDBOX_ID`, `CODE_SANDBOX_PROXY_TOKEN`     | [Setup](https://jupyter-mcp-server.datalayer.tech/code-sandboxes/google-colab)   |
-| Monty                    | `monty`           | `jupyter-mcp-server[monty]`      | —                                                                     | [Setup](https://jupyter-mcp-server.datalayer.tech/code-sandboxes/monty)          |
-| Modal                    | `modal`           | `jupyter-mcp-server[modal]`      | Modal credentials                                                     | [Setup](https://jupyter-mcp-server.datalayer.tech/code-sandboxes/modal)          |
-| Daytona                  | `daytona`         | `jupyter-mcp-server[daytona]`    | `DAYTONA_API_KEY`, or `DAYTONA_JWT_TOKEN` + `DAYTONA_ORGANIZATION_ID` | [Setup](https://jupyter-mcp-server.datalayer.tech/code-sandboxes/daytona)        |
-| E2B                      | `e2b`             | `jupyter-mcp-server[e2b]`        | `E2B_API_KEY`                                                         | [Setup](https://jupyter-mcp-server.datalayer.tech/code-sandboxes/e2b)            |
-| CoreWeave                | `coreweave`       | `jupyter-mcp-server[coreweave]`  | `CWSANDBOX_API_KEY`                                                   | [Setup](https://jupyter-mcp-server.datalayer.tech/code-sandboxes/coreweave)      |
-| Cloudflare               | `cloudflare`      | `jupyter-mcp-server[cloudflare]` | `CLOUDFLARE_SANDBOX_API_URL`, `CLOUDFLARE_SANDBOX_API_KEY`            | [Setup](https://jupyter-mcp-server.datalayer.tech/code-sandboxes/cloudflare)     |
+| Engine | `SANDBOX_VARIANT` | Extra install | Key variables | Docs |
+| ------ | ----------------- | ------------- | ------------- | ---- |
+| Jupyter Server (default) | `jupyter-server` | — | `JUPYTER_URL`, `JUPYTER_TOKEN` | [Setup](https://jupyter-mcp-server.datalayer.tech/code-sandboxes/jupyter-server) |
+| JupyterHub | `jupyter-server` | — | `CODE_SANDBOX_URL`, `CODE_SANDBOX_TOKEN` | [Setup](https://jupyter-mcp-server.datalayer.tech/code-sandboxes/jupyterhub) |
+| Datalayer | `datalayer` | `jupyter-mcp-server[datalayer]` | `CODE_SANDBOX_URL`, `CODE_SANDBOX_TOKEN`, `SANDBOX_ENVIRONMENT` | [Setup](https://jupyter-mcp-server.datalayer.tech/code-sandboxes/datalayer) |
+| Kaggle | `kaggle` | `jupyter-mcp-server[kaggle]` | Kaggle credentials, or `CODE_SANDBOX_URL` for interactive mode | [Setup](https://jupyter-mcp-server.datalayer.tech/code-sandboxes/kaggle) |
+| Google Colab | `google-colab` | `jupyter-mcp-server` | `CODE_SANDBOX_URL`, `CODE_SANDBOX_ID`, `CODE_SANDBOX_PROXY_TOKEN` | [Setup](https://jupyter-mcp-server.datalayer.tech/code-sandboxes/google-colab) |
+| Monty | `monty` | `jupyter-mcp-server[monty]` | — | [Setup](https://jupyter-mcp-server.datalayer.tech/code-sandboxes/monty) |
+| Modal | `modal` | `jupyter-mcp-server[modal]` | Modal credentials | [Setup](https://jupyter-mcp-server.datalayer.tech/code-sandboxes/modal) |
+| Daytona | `daytona` | `jupyter-mcp-server[daytona]` | `DAYTONA_API_KEY`, or `DAYTONA_JWT_TOKEN` + `DAYTONA_ORGANIZATION_ID` | [Setup](https://jupyter-mcp-server.datalayer.tech/code-sandboxes/daytona) |
+| E2B | `e2b` | `jupyter-mcp-server[e2b]` | `E2B_API_KEY` | [Setup](https://jupyter-mcp-server.datalayer.tech/code-sandboxes/e2b) |
+| CoreWeave | `coreweave` | `jupyter-mcp-server[coreweave]` | `CWSANDBOX_API_KEY` | [Setup](https://jupyter-mcp-server.datalayer.tech/code-sandboxes/coreweave) |
+| Cloudflare | `cloudflare` | `jupyter-mcp-server[cloudflare]` | `CLOUDFLARE_SANDBOX_API_URL`, `CLOUDFLARE_SANDBOX_API_KEY` | [Setup](https://jupyter-mcp-server.datalayer.tech/code-sandboxes/cloudflare) |
 
 Each engine has its own page with the credentials it needs, the accelerator options it
 accepts and a worked client configuration — start from
@@ -482,7 +482,7 @@ Looking for blog posts, videos, or other materials about Jupyter MCP Server?
 
 👉 Visit the [**Resources section**](https://jupyter-mcp-server.datalayer.tech/resources) in our documentation for more!
 
-______________________________________________________________________
+---
 
 <div align="center">
 
