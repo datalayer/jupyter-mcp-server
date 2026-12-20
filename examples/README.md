@@ -11,3 +11,4 @@
 # Jupyter MCP Server Examples
 
 - `cli/`: Launch JupyterLab, Jupyter MCP Server (streamable-http), and a pydantic-ai interactive CLI.
+- `battle_training/`: Pair Jupyter MCP Server with an external Streamable HTTP MCP server (`https://api.battle.training/mcp`) using a read-only allowlist.
