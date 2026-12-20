@@ -436,7 +436,7 @@ Security reports are welcome, and every one of them is read, reproduced and answ
 **What is not a vulnerability**
 
 - Running code in a Jupyter kernel. This server exists so that an MCP client can execute code in a kernel: an authorized client doing so is the documented behaviour, not remote code execution.
-- A setup the documentation warns against: no token, a token shared with untrusted parties, a server exposed to the internet without authentication.
+- A setup the documentation warns against: authentication turned off where it is required, a token or password shared with untrusted parties, a server exposed to the internet without authentication. A documented setup that uses no token, such as password authentication or the STDIO transport, stays in scope.
 - Prompt injection that only makes a model call tools its user already authorized it to call.
 - A finding in a dependency with no demonstrated way to reach it through this project. Report it to that dependency.
 - Missing hardening, best-practice advice or scanner output with no demonstrated impact. These are welcome as regular issues.
