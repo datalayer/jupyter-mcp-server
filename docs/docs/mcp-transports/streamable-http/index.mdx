@@ -166,9 +166,10 @@ MCP clients must authenticate to the MCP server by sending an `Authorization` he
 :::important Management Route Security
 In standalone `streamable-http` mode, management routes are restricted to local hostnames.
 
-- `PUT /api/connect` and `DELETE /api/stop` require `Authorization: Bearer <MCP_TOKEN>`
+- `PUT /api/connect` and `DELETE /api/stop` require `Authorization: Bearer <MCP_TOKEN>` in every mode, and return `403` under `--insecure-mcp-noauth`
 - Non-local `Host` and browser `Origin` values are rejected for `/api/connect`, `/api/stop`, and `/api/healthz`
-- `GET /api/healthz` remains available for local readiness checks
+- `GET /api/healthz` remains available without a token for local readiness checks and returns only `{"status": "healthy"}`
+- A loopback peer is not proof of a local user: behind a proxy or tunnel (nginx, `ssh -L`, `kubectl port-forward`) remote clients look local, so these checks never replace the token
 :::
 
 ### Claude Code

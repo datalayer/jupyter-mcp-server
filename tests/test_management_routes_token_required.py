@@ -1,0 +1,129 @@
+# Copyright (c) 2024- Datalayer, Inc.
+#
+# BSD 3-Clause License
+
+"""Management routes (GHSA-7mw6-qj8c-mjw2).
+
+/api/connect and /api/stop need the MCP token in every mode. With
+--insecure-mcp-noauth there is no token to check, so they are refused. A
+loopback peer with a local Host header is not proof of a local user (nginx
+proxy_pass, ssh -L and kubectl port-forward all produce one), so the
+loopback checks are a second condition, not a replacement for the token.
+/api/healthz stays open and returns one fixed body.
+"""
+
+from http import HTTPStatus
+
+import pytest
+from starlette.testclient import TestClient
+
+from jupyter_mcp_server import server
+from jupyter_mcp_server.server import CodeSandboxTokenVerifier, mcp
+
+TOKEN = "right-token"  # noqa: S105 (test fixture, not a real secret)
+WRONG = "wrong-token"  # noqa: S105
+CONNECT_BODY = {
+    "document_provider": "jupyter",
+    "document_id": "nb.ipynb",
+    "document_token": "x",
+    "code_sandbox_url": "http://localhost:8888",
+    "code_sandbox_id": "sb",
+    "code_sandbox_token": "x",
+}
+HEALTH_BODY = {"status": "healthy"}
+
+
+class _Notebooks:
+    """Stands in for the notebook manager, so a request that gets through changes nothing."""
+
+    def get_current_notebook(self):
+        return None
+
+    def __contains__(self, name):
+        return False
+
+
+class _Extension:
+    def stop(self):
+        pass
+
+
+class _Context:
+    @staticmethod
+    def reset():
+        pass
+
+
+@pytest.fixture(autouse=True)
+def _no_side_effects(monkeypatch):
+    monkeypatch.setattr(server, "notebook_manager", _Notebooks())
+    monkeypatch.setattr(server, "extension_manager", _Extension())
+    monkeypatch.setattr(server, "ServerContext", _Context)
+    monkeypatch.setattr(server, "set_config", lambda **kwargs: None)
+    monkeypatch.setattr(server, "__start_code_sandbox", lambda: None)
+
+
+def _client(peer="127.0.0.1", host="localhost"):
+    return TestClient(
+        mcp.streamable_http_app(),
+        base_url=f"http://{host}",
+        client=(peer, 50000),
+        raise_server_exceptions=False,
+    )
+
+
+def _call(c, route, token):
+    headers = {"Authorization": f"Bearer {token}"} if token else {}
+    if route == "connect":
+        return c.put("/api/connect", json=CONNECT_BODY, headers=headers)
+    if route == "stop":
+        return c.delete("/api/stop", headers=headers)
+    return c.get("/api/healthz", headers=headers)
+
+
+# Token mode: the verifier is set.
+
+@pytest.mark.parametrize("route", ["connect", "stop"])
+@pytest.mark.parametrize(
+    "token,expected",
+    [(None, HTTPStatus.UNAUTHORIZED), (WRONG, HTTPStatus.UNAUTHORIZED), (TOKEN, HTTPStatus.OK)],
+    ids=["no_token", "wrong_token", "right_token"],
+)
+def test_management_routes_in_token_mode(monkeypatch, route, token, expected):
+    monkeypatch.setattr(mcp, "_token_verifier", CodeSandboxTokenVerifier(TOKEN))
+    assert _call(_client(), route, token).status_code == expected
+
+
+# No-auth mode: no verifier. The token, right or wrong, cannot help, because there is none to check.
+
+@pytest.mark.parametrize("route", ["connect", "stop"])
+@pytest.mark.parametrize("token", [None, WRONG, TOKEN], ids=["no_token", "wrong_token", "right_token"])
+def test_management_routes_refused_in_noauth_mode(monkeypatch, route, token):
+    monkeypatch.setattr(mcp, "_token_verifier", None)
+    # A loopback peer with Host: localhost, as seen behind a proxy or tunnel.
+    r = _call(_client(), route, token)
+    assert r.status_code == HTTPStatus.FORBIDDEN
+    assert r.json()["error"] == "management_token_required"
+    assert "--insecure-mcp-noauth" in r.json()["error_description"]
+    assert "requires an MCP token" in r.json()["error_description"]
+
+
+# Healthz: open in both modes, one fixed body whatever the token.
+
+@pytest.mark.parametrize("verifier", [None, CodeSandboxTokenVerifier(TOKEN)], ids=["noauth", "token_mode"])
+@pytest.mark.parametrize("token", [None, WRONG, TOKEN], ids=["no_token", "wrong_token", "right_token"])
+def test_healthz_returns_only_a_fixed_status(monkeypatch, verifier, token):
+    monkeypatch.setattr(mcp, "_token_verifier", verifier)
+    r = _call(_client(), "healthz", token)
+    assert r.status_code == HTTPStatus.OK
+    assert r.json() == HEALTH_BODY
+    assert r.text.replace(" ", "") == '{"status":"healthy"}'
+
+
+# The loopback checks stay as a second condition, even with the right token.
+
+@pytest.mark.parametrize("route", ["connect", "stop", "healthz"])
+def test_right_token_does_not_bypass_local_peer_and_host(monkeypatch, route):
+    monkeypatch.setattr(mcp, "_token_verifier", CodeSandboxTokenVerifier(TOKEN))
+    assert _call(_client(peer="203.0.113.5"), route, TOKEN).status_code == HTTPStatus.MISDIRECTED_REQUEST
+    assert _call(_client(host="attacker.example"), route, TOKEN).status_code == HTTPStatus.MISDIRECTED_REQUEST

@@ -1,3 +1,7 @@
+# Copyright (c) 2024- Datalayer, Inc.
+#
+# BSD 3-Clause License
+
 """Regression tests for GHSA-wm9g-55r6-qgxx.
 
 LLM-supplied notebook_path values used to bypass the ``Path(root_dir) /

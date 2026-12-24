@@ -48,20 +48,20 @@ def test_jupyter_health(jupyter_server):
 
 
 @pytest.mark.parametrize(
-    "jupyter_mcp_server,kernel_expected_status",
-    [(True, "alive"), (False, "not_initialized")],
+    "jupyter_mcp_server",
+    [True, False],
     indirect=["jupyter_mcp_server"],
     ids=["start_code_sandbox", "no_code_sandbox"],
 )
-def test_mcp_health(jupyter_mcp_server, kernel_expected_status):
+def test_mcp_health(jupyter_mcp_server):
     """Test the MCP Jupyter server health"""
     logging.info(f"Testing MCP server health ({jupyter_mcp_server})")
     response = requests.get(f"{jupyter_mcp_server}/api/healthz")
     assert response.status_code == HTTPStatus.OK
     data = response.json()
     logging.debug(data)
-    assert data.get("status") == "healthy"
-    assert data.get("kernel_status") == kernel_expected_status
+    # The probe is open without a token, so the body is fixed and says nothing about kernel state.
+    assert data == {"status": "healthy"}
 
 
 @pytest.mark.asyncio
