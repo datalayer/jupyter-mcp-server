@@ -577,7 +577,14 @@ def extract_output(output: dict | Any) -> str | ImageContent:
         if "image/png" in data:
             if ALLOW_IMG_OUTPUT:
                 try:
-                    return ImageContent(type="image", data=data["image/png"], mime_type="image/png")
+                    # nbformat stores the base64 as one string or a list of
+                    # lines, either of which may carry line breaks. Base64
+                    # has no whitespace of its own, so drop it all.
+                    png = data["image/png"]
+                    if hasattr(png, "source"):
+                        png = str(png.source)
+                    png = "".join(_coerce_bundle_text(png).split())
+                    return ImageContent(type="image", data=png, mime_type="image/png")
                 except Exception:
                     # Fallback to text placeholder on error
                     return "[Image Output (PNG) - Error processing image]"
