@@ -4,7 +4,6 @@
 
 """Regression test for local kernel reprovisioning working directories."""
 
-from pathlib import Path
 from types import SimpleNamespace
 
 import nbformat
@@ -39,7 +38,9 @@ class FileIdManager:
 
 
 @pytest.mark.asyncio
-async def test_reprovisioned_kernel_uses_notebook_api_path_not_absolute_file_path(monkeypatch):
+async def test_reprovisioned_kernel_uses_notebook_api_path_not_absolute_file_path(
+    monkeypatch, tmp_path
+):
     """A replacement kernel receives the root-relative Jupyter notebook path."""
     async def no_sleep(_seconds):
         return None
@@ -61,7 +62,7 @@ async def test_reprovisioned_kernel_uses_notebook_api_path_not_absolute_file_pat
 
     file_id_manager = FileIdManager()
     serverapp = SimpleNamespace(
-        root_dir="/srv/notebooks",
+        root_dir=str(tmp_path),
         web_app=SimpleNamespace(settings={"file_id_manager": file_id_manager}),
     )
     monkeypatch.setattr(
@@ -96,8 +97,6 @@ async def test_reprovisioned_kernel_uses_notebook_api_path_not_absolute_file_pat
     )
 
     assert kernel_manager.started_paths == ["projects/demo/notebook.ipynb"]
-    filesystem_notebook_path = str(
-        Path("/srv/notebooks") / "projects/demo/notebook.ipynb"
-    )
+    filesystem_notebook_path = str((tmp_path / "projects/demo/notebook.ipynb").resolve())
     assert file_id_manager.paths == [filesystem_notebook_path]
     assert read_paths == [filesystem_notebook_path]

@@ -153,6 +153,27 @@ class ManagementRouteSecurityMiddleware(BaseHTTPMiddleware):
         if not _is_management_route(request.url.path):
             return await call_next(request)
 
+        # /api/connect and /api/stop need a token in every mode. Under
+        # --insecure-mcp-noauth there is no verifier to check one against, so
+        # they are refused. The loopback checks below are a second condition,
+        # not a replacement: behind a local proxy or tunnel (nginx proxy_pass,
+        # ssh -L, kubectl port-forward) every remote client has a loopback
+        # peer and Host: localhost.
+        if self._token_verifier is None and _is_authenticated_management_route(
+            request.url.path
+        ):
+            return JSONResponse(
+                {
+                    "error": "management_token_required",
+                    "error_description": (
+                        f"{request.url.path} requires an MCP token. Management routes "
+                        "are refused when the server runs with --insecure-mcp-noauth; "
+                        "start it with --mcp-token and send Authorization: Bearer <token>."
+                    ),
+                },
+                status_code=403,
+            )
+
         if not _is_local_hostname(request.url.hostname):
             return JSONResponse({"error": "Invalid Host header"}, status_code=421)
 
@@ -696,26 +717,8 @@ async def stop(request: Request):
 
 @mcp.custom_route("/api/healthz", ["GET"])
 async def health_check(request: Request):
-    """Custom health check endpoint"""
-    kernel_status = "unknown"
-    try:
-        current_notebook = notebook_manager.get_current_notebook() or "default"
-        kernel = notebook_manager.get_code_sandbox(current_notebook)
-        if kernel:
-            kernel_status = "alive" if hasattr(kernel, "is_alive") and kernel.is_alive() else "dead"
-        else:
-            kernel_status = "not_initialized"
-    except Exception:
-        kernel_status = "error"
-    return JSONResponse(
-        {
-            "success": True,
-            "service": "jupyter-mcp-server",
-            "message": "Jupyter MCP Server is running.",
-            "status": "healthy",
-            "kernel_status": kernel_status,
-        }
-    )
+    """Readiness probe. Open without a token, so it returns one fixed body and nothing about server state."""
+    return JSONResponse({"status": "healthy"})
 
 
 ###############################################################################

@@ -35,8 +35,12 @@ In standalone mode, management routes are protected with additional checks:
 
 - `GET /api/healthz`, `PUT /api/connect`, and `DELETE /api/stop` only accept local `Host` values (`localhost`, `127.0.0.1`, `::1`)
 - Browser requests with non-local `Origin` are rejected
-- State-changing routes (`/api/connect`, `/api/stop`) require `Authorization: Bearer <MCP_TOKEN>`
-- `/api/healthz` remains available for local readiness checks
+- State-changing routes (`/api/connect`, `/api/stop`) require `Authorization: Bearer <MCP_TOKEN>` in every mode. With `--insecure-mcp-noauth` there is no token to check, so they are refused with `403`. Start the server with `--mcp-token` to use them.
+- `/api/healthz` stays available without a token for local readiness checks. It returns only `{"status": "healthy"}`.
+
+:::warning A loopback peer is not proof of a local user
+The `Host` and peer-address checks only show that the TCP connection came from this machine. Behind a reverse proxy or tunnel (nginx `proxy_pass`, `ssh -L`, `kubectl port-forward`), every remote client looks like `127.0.0.1` with `Host: localhost`. These checks are a second condition on top of the token, never a replacement for it. The server does not read `X-Forwarded-For`.
+:::
 
 This protection mitigates unauthenticated management access and DNS rebinding risks on adjacent management endpoints.
 
