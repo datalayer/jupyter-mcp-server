@@ -12,6 +12,8 @@ kernel-manager stand-in as test_restart_notebook_tool.py; no running Jupyter
 server is required.
 """
 
+from types import SimpleNamespace
+
 import pytest
 
 from jupyter_mcp_server.hooks import HookEvent, HookRegistry
@@ -187,3 +189,39 @@ async def test_the_server_tool_reports_exactly_what_the_tool_did(handler, monkey
     restarted = await server.restart_notebook(notebook_name="fine")
     assert "restarted successfully" in restarted.content[0].text
     assert handler.lifecycle == [("restarted", "sb-fine")]
+
+
+@pytest.mark.asyncio
+async def test_a_notebook_without_sandbox_fails_restart_and_is_not_reported(handler):
+    nm = NotebookManager()
+    nm.add_notebook("nb", None)
+
+    assert nm.restart_notebook("nb") is False
+    result = await _restart(ServerMode.MCP_SERVER, nm)
+
+    assert result.startswith("Failed to restart notebook 'nb'")
+    assert handler.lifecycle == []
+
+
+@pytest.mark.asyncio
+async def test_a_sandbox_without_restart_method_fails_restart_and_is_not_reported(handler):
+    nm = NotebookManager()
+    nm.add_notebook("nb", SimpleNamespace(id="sb-static"))
+
+    assert nm.restart_notebook("nb") is False
+    result = await _restart(ServerMode.MCP_SERVER, nm)
+
+    assert result.startswith("Failed to restart notebook 'nb'")
+    assert handler.lifecycle == []
+
+
+@pytest.mark.asyncio
+async def test_a_sandbox_with_non_callable_restart_fails_restart_and_is_not_reported(handler):
+    nm = NotebookManager()
+    nm.add_notebook("nb", SimpleNamespace(id="sb-non-callable", restart=None))
+
+    assert nm.restart_notebook("nb") is False
+    result = await _restart(ServerMode.MCP_SERVER, nm)
+
+    assert result.startswith("Failed to restart notebook 'nb'")
+    assert handler.lifecycle == []
