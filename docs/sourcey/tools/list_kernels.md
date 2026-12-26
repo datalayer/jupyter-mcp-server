@@ -24,20 +24,17 @@ This tool takes no parameters.
   "properties": {
     "kind": {
       "description": "What this result is — 'cell.read', 'notebooks.list' and so on. Lets a client tell one answer from another without matching prose.",
-      "title": "Kind",
       "type": "string"
     },
     "result": {
       "default": null,
-      "description": "The answer itself: a message, the rows of a listing, or the outputs of an execution in order.",
-      "title": "Result"
+      "description": "The answer itself: a message, the rows of a listing, or the outputs of an execution in order."
     },
     "columns": {
       "description": "The header, in order.",
       "items": {
         "type": "string"
       },
-      "title": "Columns",
       "type": "array"
     },
     "items": {
@@ -46,13 +43,11 @@ This tool takes no parameters.
         "additionalProperties": true,
         "type": "object"
       },
-      "title": "Items",
       "type": "array"
     },
     "count": {
       "default": 0,
       "description": "How many rows.",
-      "title": "Count",
       "type": "integer"
     }
   },

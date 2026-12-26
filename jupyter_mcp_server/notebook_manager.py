@@ -479,9 +479,11 @@ class NotebookManager:
         if name in self._notebooks:
             try:
                 code_sandbox = self._notebooks[name]["code_sandbox"]
-                if code_sandbox and hasattr(code_sandbox, "restart"):
-                    code_sandbox.restart()
-                return True
+                restart = getattr(code_sandbox, "restart", None)
+                if code_sandbox is not None and callable(restart):
+                    restart()
+                    return True
+                return False
             except Exception:
                 return False
         return False

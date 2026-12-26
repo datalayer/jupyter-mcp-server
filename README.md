@@ -151,6 +151,7 @@ names when convenient — the old ones are deprecated, not removed.
 - [Getting Started](#-getting-started)
 - [Sandbox Variants](#-sandbox-variants)
 - [Best Practices](#-best-practices)
+- [What Counts as a CVE](#-what-counts-as-a-cve)
 - [Contributing](#-contributing)
 - [Resources](#-resources)
 
@@ -419,6 +420,46 @@ Optional environment variables:
 - Break down complex task (like the whole data science workflow) into multiple sub-tasks (like data cleaning, feature engineering, model training, model evaluation, etc.) and execute them step-by-step.
 - Provide clearly structured prompts and rules (👉 Visit our [Prompt Templates](extensions/prompt-templates/README.md) to get started)
 - Provide as much context as possible (like already installed packages, field explanations for existing datasets, current working directory, detailed task requirements, etc.).
+
+## 🔐 What Counts as a CVE
+
+Security reports are welcome, and every one of them is read, reproduced and answered by a maintainer. That takes hours per report, so this section says what we expect before a report is opened or a CVE is requested.
+
+**Report privately.** Open a [private security advisory](https://github.com/datalayer/jupyter-mcp-server/security/advisories/new) or write to **security@datalayer.io**. Do not open a public issue or pull request for a vulnerability.
+
+**What we consider a vulnerability**
+
+- It crosses a security boundary the project claims to hold: authentication or OAuth bypass, access to another user's notebooks, kernels or tokens, a secret disclosed, a request that escapes the configured server or sandbox.
+- It works on a supported release, installed and configured as the documentation describes.
+- The attacker needs no more access than the scenario gives them.
+
+**What is not a vulnerability**
+
+- Running code in a Jupyter kernel. This server exists so that an MCP client can execute code in a kernel: an authorized client doing so is the documented behaviour, not remote code execution.
+- A setup the documentation warns against: authentication turned off where it is required, a token or password shared with untrusted parties, a server exposed to the internet without authentication. A documented setup that uses no token, such as password authentication or the STDIO transport, stays in scope.
+- Prompt injection that only makes a model call tools its user already authorized it to call.
+- A finding in a dependency with no demonstrated way to reach it through this project. Report it to that dependency.
+- Missing hardening, best-practice advice or scanner output with no demonstrated impact. These are welcome as regular issues.
+
+**What a report must contain**
+
+1. The affected version, how it was installed, and the configuration used.
+1. Step-by-step reproduction on a clean install, with the exact commands or a script.
+1. Evidence that it ran: the output, logs or a recording of your own test. A description of what the code "could" do is not evidence.
+1. The impact: who the attacker is, what they need, what they gain.
+1. Optionally, a proposed fix, sent privately in the advisory.
+
+**A human stands behind every report**
+
+- Tools and AI agents may help you find and write up a flaw. A person must have reproduced it, checked each claim, and be available to answer our questions.
+- Reports and pull requests opened by automated agents alone, without a human review and a real test, are closed.
+- One flaw per report. The same root cause sent several times, or in several forms, counts as one.
+
+**What you can expect from us**
+
+- An acknowledgement, then an answer that says whether we reproduced it, also when the answer is no.
+- For a confirmed vulnerability: a fix prepared in private, a release, a published advisory with a CVE requested through GitHub, and credit to the reporter.
+- A report that does not reproduce, or that describes documented behaviour, is closed with the reason. A CVE is requested only once a vulnerability is confirmed.
 
 ## 🤝 Contributing
 
