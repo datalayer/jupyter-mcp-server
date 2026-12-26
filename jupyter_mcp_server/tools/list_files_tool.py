@@ -81,8 +81,11 @@ def _list_files_mcp(
 
     try:
         contents = sandbox_server_client.contents.list_directory(current_path)
+        # Contents API paths are relative and have no leading or trailing slash:
+        # joining "work/" as given would list "work//helper.py".
+        parent = current_path.strip("/")
         for item in contents:
-            full_path = f"{current_path}/{item.name}" if current_path else item.name
+            full_path = f"{parent}/{item.name}" if parent else item.name
 
             # Format size
             size_str = ""
