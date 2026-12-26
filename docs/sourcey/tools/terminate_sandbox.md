@@ -22,13 +22,11 @@ Terminate a launched code sandbox.
   "properties": {
     "kind": {
       "description": "What this result is — 'cell.read', 'notebooks.list' and so on. Lets a client tell one answer from another without matching prose.",
-      "title": "Kind",
       "type": "string"
     },
     "result": {
       "default": null,
-      "description": "The answer itself: a message, the rows of a listing, or the outputs of an execution in order.",
-      "title": "Result"
+      "description": "The answer itself: a message, the rows of a listing, or the outputs of an execution in order."
     }
   },
   "required": [

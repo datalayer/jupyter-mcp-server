@@ -16,6 +16,34 @@
     },
     "tools": {
       "listChanged": false
+    },
+    "extensions": {
+      "io.jupyter-mcp/capabilities": {
+        "version": "1",
+        "capabilities": [],
+        "declared": [
+          {
+            "name": "jupyter.connect",
+            "description": "Allow the connect_to_jupyter tool to switch the Jupyter server URL and token at runtime. Off by default, so a prompt or a client on a shared server cannot repoint the process without the operator opting in.",
+            "enabled": false,
+            "source": "default"
+          },
+          {
+            "name": "kernel.auto-restart",
+            "description": "Start a replacement kernel when the current one is gone. The replacement is empty: every variable, import and definition of the session is lost. Off by default, so a caller is told its kernel died rather than handed a different one silently.",
+            "enabled": false,
+            "source": "default"
+          }
+        ]
+      },
+      "io.datalayer/tasks": {
+        "defaultTtlMs": 900000,
+        "maxTtlMs": 86400000,
+        "pollIntervalMs": 1000
+      },
+      "io.datalayer/revalidation": {
+        "notModifiedKey": "notModified"
+      }
     }
   },
   "transport": {
@@ -50,8 +78,7 @@
               }
             ],
             "default": null,
-            "description": "Index of the code cell to clear (0-based). Omit when passing cell_id.",
-            "title": "Cell Index"
+            "description": "Index of the code cell to clear (0-based). Omit when passing cell_id."
           },
           "notebook_name": {
             "anyOf": [
@@ -63,8 +90,7 @@
               }
             ],
             "default": null,
-            "description": "Target this specific connected notebook instead of the currently activated one. Use when multiple clients share this server, to avoid racing the shared 'current notebook' pointer. Omit to use the currently activated notebook.",
-            "title": "Notebook Name"
+            "description": "Target this specific connected notebook instead of the currently activated one. Use when multiple clients share this server, to avoid racing the shared 'current notebook' pointer. Omit to use the currently activated notebook."
           },
           "cell_id": {
             "anyOf": [
@@ -76,25 +102,21 @@
               }
             ],
             "default": null,
-            "description": "Address the cell by its notebook cell id instead of its index. An index is a position, and a position stops being true the moment anyone inserts a cell above it; an id does not. Every result says which id it acted on, so read a cell once and address it by id afterwards. Given both, the id wins.",
-            "title": "Cell Id"
+            "description": "Address the cell by its notebook cell id instead of its index. An index is a position, and a position stops being true the moment anyone inserts a cell above it; an id does not. Every result says which id it acted on, so read a cell once and address it by id afterwards. Given both, the id wins."
           }
         },
-        "type": "object",
-        "title": "clear_cell_outputArguments"
+        "type": "object"
       },
       "name": "clear_cell_output",
       "outputSchema": {
         "properties": {
           "kind": {
             "description": "What this result is — 'cell.read', 'notebooks.list' and so on. Lets a client tell one answer from another without matching prose.",
-            "title": "Kind",
             "type": "string"
           },
           "result": {
             "default": null,
-            "description": "The answer itself: a message, the rows of a listing, or the outputs of an execution in order.",
-            "title": "Result"
+            "description": "The answer itself: a message, the rows of a listing, or the outputs of an execution in order."
           }
         },
         "required": [
@@ -118,7 +140,6 @@
         "properties": {
           "jupyter_url": {
             "description": "Jupyter server URL to connect to (e.g., 'http://localhost:8888')",
-            "title": "Jupyter Url",
             "type": "string"
           },
           "jupyter_token": {
@@ -131,34 +152,29 @@
               }
             ],
             "default": null,
-            "description": "Jupyter server authentication token",
-            "title": "Jupyter Token"
+            "description": "Jupyter server authentication token"
           },
           "document_provider": {
             "default": "jupyter",
             "description": "Which backend holds the notebook documents",
-            "title": "Document Provider",
             "type": "string"
           }
         },
         "required": [
           "jupyter_url"
         ],
-        "type": "object",
-        "title": "connect_to_jupyterArguments"
+        "type": "object"
       },
       "name": "connect_to_jupyter",
       "outputSchema": {
         "properties": {
           "kind": {
             "description": "What this result is — 'cell.read', 'notebooks.list' and so on. Lets a client tell one answer from another without matching prose.",
-            "title": "Kind",
             "type": "string"
           },
           "result": {
             "default": null,
-            "description": "The answer itself: a message, the rows of a listing, or the outputs of an execution in order.",
-            "title": "Result"
+            "description": "The answer itself: a message, the rows of a listing, or the outputs of an execution in order."
           }
         },
         "required": [
@@ -194,13 +210,11 @@
               }
             ],
             "default": null,
-            "description": "List of cell indices to delete (0-based). Omit when passing cell_ids_to_delete.",
-            "title": "Cell Indices"
+            "description": "List of cell indices to delete (0-based). Omit when passing cell_ids_to_delete."
           },
           "include_source": {
             "default": true,
             "description": "Whether to include the source of deleted cells",
-            "title": "Include Source",
             "type": "boolean"
           },
           "notebook_name": {
@@ -213,8 +227,7 @@
               }
             ],
             "default": null,
-            "description": "Target this specific connected notebook instead of the currently activated one. Use when multiple clients share this server, to avoid racing the shared 'current notebook' pointer. Omit to use the currently activated notebook.",
-            "title": "Notebook Name"
+            "description": "Target this specific connected notebook instead of the currently activated one. Use when multiple clients share this server, to avoid racing the shared 'current notebook' pointer. Omit to use the currently activated notebook."
           },
           "cell_ids_to_delete": {
             "anyOf": [
@@ -229,25 +242,21 @@
               }
             ],
             "default": null,
-            "description": "Address the cells by their notebook cell ids instead of their indices. Safer for a multi-cell delete than indices, which shift as earlier cells go. Given both, the ids win; every id is checked before any cell is deleted, so a bad one fails the whole call rather than half-deleting the notebook.",
-            "title": "Cell Ids To Delete"
+            "description": "Address the cells by their notebook cell ids instead of their indices. Safer for a multi-cell delete than indices, which shift as earlier cells go. Given both, the ids win; every id is checked before any cell is deleted, so a bad one fails the whole call rather than half-deleting the notebook."
           }
         },
-        "type": "object",
-        "title": "delete_cellArguments"
+        "type": "object"
       },
       "name": "delete_cell",
       "outputSchema": {
         "properties": {
           "kind": {
             "description": "What this result is — 'cell.read', 'notebooks.list' and so on. Lets a client tell one answer from another without matching prose.",
-            "title": "Kind",
             "type": "string"
           },
           "result": {
             "default": null,
-            "description": "The answer itself: a message, the rows of a listing, or the outputs of an execution in order.",
-            "title": "Result"
+            "description": "The answer itself: a message, the rows of a listing, or the outputs of an execution in order."
           }
         },
         "required": [
@@ -280,23 +289,19 @@
               }
             ],
             "default": null,
-            "description": "Index of the cell to edit (0-based). Omit when passing cell_id.",
-            "title": "Cell Index"
+            "description": "Index of the cell to edit (0-based). Omit when passing cell_id."
           },
           "old_string": {
             "description": "Exact string to find in cell source",
-            "title": "Old String",
             "type": "string"
           },
           "new_string": {
             "description": "Replacement string",
-            "title": "New String",
             "type": "string"
           },
           "replace_all": {
             "default": false,
             "description": "Replace all occurrences (default: first only)",
-            "title": "Replace All",
             "type": "boolean"
           },
           "notebook_name": {
@@ -309,8 +314,7 @@
               }
             ],
             "default": null,
-            "description": "Target this specific connected notebook instead of the currently activated one. Use when multiple clients share this server, to avoid racing the shared 'current notebook' pointer. Omit to use the currently activated notebook.",
-            "title": "Notebook Name"
+            "description": "Target this specific connected notebook instead of the currently activated one. Use when multiple clients share this server, to avoid racing the shared 'current notebook' pointer. Omit to use the currently activated notebook."
           },
           "cell_id": {
             "anyOf": [
@@ -322,29 +326,25 @@
               }
             ],
             "default": null,
-            "description": "Address the cell by its notebook cell id instead of its index. An index is a position, and a position stops being true the moment anyone inserts a cell above it; an id does not. Every result says which id it acted on, so read a cell once and address it by id afterwards. Given both, the id wins.",
-            "title": "Cell Id"
+            "description": "Address the cell by its notebook cell id instead of its index. An index is a position, and a position stops being true the moment anyone inserts a cell above it; an id does not. Every result says which id it acted on, so read a cell once and address it by id afterwards. Given both, the id wins."
           }
         },
         "required": [
           "old_string",
           "new_string"
         ],
-        "type": "object",
-        "title": "edit_cell_sourceArguments"
+        "type": "object"
       },
       "name": "edit_cell_source",
       "outputSchema": {
         "properties": {
           "kind": {
             "description": "What this result is — 'cell.read', 'notebooks.list' and so on. Lets a client tell one answer from another without matching prose.",
-            "title": "Kind",
             "type": "string"
           },
           "result": {
             "default": null,
-            "description": "The answer itself: a message, the rows of a listing, or the outputs of an execution in order.",
-            "title": "Result"
+            "description": "The answer itself: a message, the rows of a listing, or the outputs of an execution in order."
           }
         },
         "required": [
@@ -377,25 +377,21 @@
               }
             ],
             "default": null,
-            "description": "Index of the cell to execute (0-based). Omit when passing cell_id.",
-            "title": "Cell Index"
+            "description": "Index of the cell to execute (0-based). Omit when passing cell_id."
           },
           "timeout": {
             "default": 0,
             "description": "Maximum seconds to wait for execution (0 = use config default)",
-            "title": "Timeout",
             "type": "integer"
           },
           "stream": {
             "default": true,
             "description": "Enable streaming progress (including time indicator) updates for long-running cells",
-            "title": "Stream",
             "type": "boolean"
           },
           "progress_interval": {
             "default": 5,
             "description": "Seconds between progress updates (MCP keepalive + optional stream log)",
-            "title": "Progress Interval",
             "type": "integer"
           },
           "notebook_name": {
@@ -408,8 +404,7 @@
               }
             ],
             "default": null,
-            "description": "Target this specific connected notebook instead of the currently activated one. Use when multiple clients share this server, to avoid racing the shared 'current notebook' pointer. Omit to use the currently activated notebook.",
-            "title": "Notebook Name"
+            "description": "Target this specific connected notebook instead of the currently activated one. Use when multiple clients share this server, to avoid racing the shared 'current notebook' pointer. Omit to use the currently activated notebook."
           },
           "cell_id": {
             "anyOf": [
@@ -421,42 +416,35 @@
               }
             ],
             "default": null,
-            "description": "Address the cell by its notebook cell id instead of its index. An index is a position, and a position stops being true the moment anyone inserts a cell above it; an id does not. Every result says which id it acted on, so read a cell once and address it by id afterwards. Given both, the id wins.",
-            "title": "Cell Id"
+            "description": "Address the cell by its notebook cell id instead of its index. An index is a position, and a position stops being true the moment anyone inserts a cell above it; an id does not. Every result says which id it acted on, so read a cell once and address it by id afterwards. Given both, the id wins."
           }
         },
-        "type": "object",
-        "title": "execute_cellArguments"
+        "type": "object"
       },
       "name": "execute_cell",
       "outputSchema": {
         "properties": {
           "kind": {
             "description": "What this result is — 'cell.read', 'notebooks.list' and so on. Lets a client tell one answer from another without matching prose.",
-            "title": "Kind",
             "type": "string"
           },
           "result": {
             "default": null,
-            "description": "The answer itself: a message, the rows of a listing, or the outputs of an execution in order.",
-            "title": "Result"
+            "description": "The answer itself: a message, the rows of a listing, or the outputs of an execution in order."
           },
           "outputs": {
             "description": "The outputs in order: text as text, an image as its own object.",
             "items": {},
-            "title": "Outputs",
             "type": "array"
           },
           "count": {
             "default": 0,
             "description": "How many outputs.",
-            "title": "Count",
             "type": "integer"
           },
           "images": {
             "default": 0,
             "description": "How many of them are images.",
-            "title": "Images",
             "type": "integer"
           }
         },
@@ -481,13 +469,11 @@
         "properties": {
           "code": {
             "description": "Code to execute (supports magic commands with %, shell commands with !)",
-            "title": "Code",
             "type": "string"
           },
           "timeout": {
             "default": 30,
             "description": "Maximum seconds to wait for execution (0 = use config default)",
-            "title": "Timeout",
             "type": "integer"
           },
           "kernel_id": {
@@ -500,51 +486,43 @@
               }
             ],
             "default": null,
-            "description": "Target an existing kernel by ID (e.g. a raw kernel with no notebook). If omitted, uses the current notebook's kernel.",
-            "title": "Kernel Id"
+            "description": "Target an existing kernel by ID (e.g. a raw kernel with no notebook). If omitted, uses the current notebook's kernel."
           },
           "progress_interval": {
             "default": 5,
             "description": "Seconds between MCP progress keepalive updates during long-running execution",
-            "title": "Progress Interval",
             "type": "integer"
           }
         },
         "required": [
           "code"
         ],
-        "type": "object",
-        "title": "execute_codeArguments"
+        "type": "object"
       },
       "name": "execute_code",
       "outputSchema": {
         "properties": {
           "kind": {
             "description": "What this result is — 'cell.read', 'notebooks.list' and so on. Lets a client tell one answer from another without matching prose.",
-            "title": "Kind",
             "type": "string"
           },
           "result": {
             "default": null,
-            "description": "The answer itself: a message, the rows of a listing, or the outputs of an execution in order.",
-            "title": "Result"
+            "description": "The answer itself: a message, the rows of a listing, or the outputs of an execution in order."
           },
           "outputs": {
             "description": "The outputs in order: text as text, an image as its own object.",
             "items": {},
-            "title": "Outputs",
             "type": "array"
           },
           "count": {
             "default": 0,
             "description": "How many outputs.",
-            "title": "Count",
             "type": "integer"
           },
           "images": {
             "default": 0,
             "description": "How many of them are images.",
-            "title": "Images",
             "type": "integer"
           }
         },
@@ -570,7 +548,6 @@
           "cell_index": {
             "description": "Target index for insertion (0-based), use -1 to append at end",
             "minimum": -1,
-            "title": "Cell Index",
             "type": "integer"
           },
           "cell_type": {
@@ -580,12 +557,10 @@
               "markdown",
               "raw"
             ],
-            "title": "Cell Type",
             "type": "string"
           },
           "cell_source": {
             "description": "Source content for the cell",
-            "title": "Cell Source",
             "type": "string"
           },
           "notebook_name": {
@@ -598,8 +573,7 @@
               }
             ],
             "default": null,
-            "description": "Target this specific connected notebook instead of the currently activated one. Use when multiple clients share this server, to avoid racing the shared 'current notebook' pointer. Omit to use the currently activated notebook.",
-            "title": "Notebook Name"
+            "description": "Target this specific connected notebook instead of the currently activated one. Use when multiple clients share this server, to avoid racing the shared 'current notebook' pointer. Omit to use the currently activated notebook."
           }
         },
         "required": [
@@ -607,21 +581,18 @@
           "cell_type",
           "cell_source"
         ],
-        "type": "object",
-        "title": "insert_cellArguments"
+        "type": "object"
       },
       "name": "insert_cell",
       "outputSchema": {
         "properties": {
           "kind": {
             "description": "What this result is — 'cell.read', 'notebooks.list' and so on. Lets a client tell one answer from another without matching prose.",
-            "title": "Kind",
             "type": "string"
           },
           "result": {
             "default": null,
-            "description": "The answer itself: a message, the rows of a listing, or the outputs of an execution in order.",
-            "title": "Result"
+            "description": "The answer itself: a message, the rows of a listing, or the outputs of an execution in order."
           }
         },
         "required": [
@@ -646,30 +617,25 @@
           "cell_index": {
             "description": "Index of the cell to insert and execute (0-based)",
             "minimum": -1,
-            "title": "Cell Index",
             "type": "integer"
           },
           "cell_source": {
             "description": "Code source for the cell",
-            "title": "Cell Source",
             "type": "string"
           },
           "timeout": {
             "default": 0,
             "description": "Maximum seconds to wait for execution (0 = use config default)",
-            "title": "Timeout",
             "type": "integer"
           },
           "stream": {
             "default": true,
             "description": "Enable streaming progress (including time indicator) updates for long-running cells",
-            "title": "Stream",
             "type": "boolean"
           },
           "progress_interval": {
             "default": 5,
             "description": "Seconds between progress updates (MCP keepalive + optional stream log)",
-            "title": "Progress Interval",
             "type": "integer"
           },
           "notebook_name": {
@@ -682,46 +648,39 @@
               }
             ],
             "default": null,
-            "description": "Target this specific connected notebook instead of the currently activated one. Use when multiple clients share this server, to avoid racing the shared 'current notebook' pointer. Omit to use the currently activated notebook.",
-            "title": "Notebook Name"
+            "description": "Target this specific connected notebook instead of the currently activated one. Use when multiple clients share this server, to avoid racing the shared 'current notebook' pointer. Omit to use the currently activated notebook."
           }
         },
         "required": [
           "cell_index",
           "cell_source"
         ],
-        "type": "object",
-        "title": "insert_execute_code_cellArguments"
+        "type": "object"
       },
       "name": "insert_execute_code_cell",
       "outputSchema": {
         "properties": {
           "kind": {
             "description": "What this result is — 'cell.read', 'notebooks.list' and so on. Lets a client tell one answer from another without matching prose.",
-            "title": "Kind",
             "type": "string"
           },
           "result": {
             "default": null,
-            "description": "The answer itself: a message, the rows of a listing, or the outputs of an execution in order.",
-            "title": "Result"
+            "description": "The answer itself: a message, the rows of a listing, or the outputs of an execution in order."
           },
           "outputs": {
             "description": "The outputs in order: text as text, an image as its own object.",
             "items": {},
-            "title": "Outputs",
             "type": "array"
           },
           "count": {
             "default": 0,
             "description": "How many outputs.",
-            "title": "Count",
             "type": "integer"
           },
           "images": {
             "default": 0,
             "description": "How many of them are images.",
-            "title": "Images",
             "type": "integer"
           }
         },
@@ -746,7 +705,6 @@
         "properties": {
           "sandbox_name": {
             "description": "Unique sandbox identifier used by list/use/terminate tools",
-            "title": "Sandbox Name",
             "type": "string"
           },
           "variant": {
@@ -773,14 +731,12 @@
               }
             ],
             "default": null,
-            "description": "Sandbox variant to launch. If omitted, defaults to configured SANDBOX_VARIANT when it is not jupyter-server; otherwise falls back to eval.",
-            "title": "Variant"
+            "description": "Sandbox variant to launch. If omitted, defaults to configured SANDBOX_VARIANT when it is not jupyter-server; otherwise falls back to eval."
           },
           "timeout": {
             "default": 60,
             "description": "Default execution timeout in seconds for this sandbox",
             "minimum": 1,
-            "title": "Timeout",
             "type": "integer"
           },
           "environment": {
@@ -793,8 +749,7 @@
               }
             ],
             "default": null,
-            "description": "Optional sandbox environment name (common for datalayer/modal variants). On the datalayer variant this is a platform environment by name, such as ai-agents-env, or an environment somebody built, written 'account/name' — the account being a person's handle or an organization's.",
-            "title": "Environment"
+            "description": "Optional sandbox environment name (common for datalayer/modal variants). On the datalayer variant this is a platform environment by name, such as ai-agents-env, or an environment somebody built, written 'account/name' — the account being a person's handle or an organization's."
           },
           "environment_version": {
             "anyOf": [
@@ -809,8 +764,7 @@
               }
             ],
             "default": null,
-            "description": "Which version of an 'account/name' environment to launch: its number, such as 3, or a version uid. Leave it unset to get the version its owner promoted, which is what you want unless you were asked for a particular one. Only the datalayer variant has versions; naming one for any other variant is refused rather than quietly ignored.",
-            "title": "Environment Version"
+            "description": "Which version of an 'account/name' environment to launch: its number, such as 3, or a version uid. Leave it unset to get the version its owner promoted, which is what you want unless you were asked for a particular one. Only the datalayer variant has versions; naming one for any other variant is refused rather than quietly ignored."
           },
           "gpu": {
             "anyOf": [
@@ -822,8 +776,7 @@
               }
             ],
             "default": null,
-            "description": "Optional GPU flavor / accelerator. Only coreweave, datalayer, daytona, kaggle and modal have a GPU; asking one of the others (e2b, cloudflare, docker, eval, google-colab, jupyter-server, monty) for a GPU is refused rather than quietly run on a CPU, so leave this unset for them. Examples: modal/datalayer T4, A10G, A100, H100; daytona H100, H200, RTX-4090; coreweave H100; kaggle NvidiaTeslaT4, NvidiaTeslaP100, or the aliases T4/P100.",
-            "title": "Gpu"
+            "description": "Optional GPU flavor / accelerator. Only coreweave, datalayer, daytona, kaggle and modal have a GPU; asking one of the others (e2b, cloudflare, docker, eval, google-colab, jupyter-server, monty) for a GPU is refused rather than quietly run on a CPU, so leave this unset for them. Examples: modal/datalayer T4, A10G, A100, H100; daytona H100, H200, RTX-4090; coreweave H100; kaggle NvidiaTeslaT4, NvidiaTeslaP100, or the aliases T4/P100."
           },
           "server_url": {
             "anyOf": [
@@ -835,8 +788,7 @@
               }
             ],
             "default": null,
-            "description": "Code Sandbox proxy URL when using the google-colab or kaggle variant",
-            "title": "Server Url"
+            "description": "Code Sandbox proxy URL when using the google-colab or kaggle variant"
           },
           "kernel_id": {
             "anyOf": [
@@ -848,8 +800,7 @@
               }
             ],
             "default": null,
-            "description": "Kernel ID when using the google-colab or kaggle variant",
-            "title": "Kernel Id"
+            "description": "Kernel ID when using the google-colab or kaggle variant"
           },
           "proxy_token": {
             "anyOf": [
@@ -861,8 +812,7 @@
               }
             ],
             "default": null,
-            "description": "Google Colab code sandbox proxy token when using google-colab variant",
-            "title": "Proxy Token"
+            "description": "Google Colab code sandbox proxy token when using google-colab variant"
           },
           "channels_url": {
             "anyOf": [
@@ -874,8 +824,7 @@
               }
             ],
             "default": null,
-            "description": "Notebook session WebSocket channels URL to derive server_url/kernel_id (google-colab or kaggle variant)",
-            "title": "Channels Url"
+            "description": "Notebook session WebSocket channels URL to derive server_url/kernel_id (google-colab or kaggle variant)"
           },
           "token": {
             "anyOf": [
@@ -887,8 +836,7 @@
               }
             ],
             "default": null,
-            "description": "Kaggle API token for the kaggle variant (falls back to KAGGLE_API_TOKEN)",
-            "title": "Token"
+            "description": "Kaggle API token for the kaggle variant (falls back to KAGGLE_API_TOKEN)"
           },
           "python_version": {
             "anyOf": [
@@ -900,8 +848,7 @@
               }
             ],
             "default": null,
-            "description": "Modal Python version override (e.g. 3.12). Only used for modal variant.",
-            "title": "Python Version"
+            "description": "Modal Python version override (e.g. 3.12). Only used for modal variant."
           },
           "snapshot_name": {
             "anyOf": [
@@ -913,28 +860,24 @@
               }
             ],
             "default": null,
-            "description": "Start from a saved snapshot instead of an empty sandbox, restoring the state it was taken in. Only the datalayer variant has snapshots; naming one for any other variant is refused rather than quietly started empty.",
-            "title": "Snapshot Name"
+            "description": "Start from a saved snapshot instead of an empty sandbox, restoring the state it was taken in. Only the datalayer variant has snapshots; naming one for any other variant is refused rather than quietly started empty."
           }
         },
         "required": [
           "sandbox_name"
         ],
-        "type": "object",
-        "title": "launch_sandboxArguments"
+        "type": "object"
       },
       "name": "launch_sandbox",
       "outputSchema": {
         "properties": {
           "kind": {
             "description": "What this result is — 'cell.read', 'notebooks.list' and so on. Lets a client tell one answer from another without matching prose.",
-            "title": "Kind",
             "type": "string"
           },
           "result": {
             "default": null,
-            "description": "The answer itself: a message, the rows of a listing, or the outputs of an execution in order.",
-            "title": "Result"
+            "description": "The answer itself: a message, the rows of a listing, or the outputs of an execution in order."
           }
         },
         "required": [
@@ -959,7 +902,6 @@
           "path": {
             "default": "",
             "description": "The starting path to list from (empty string means root directory)",
-            "title": "Path",
             "type": "string"
           },
           "max_depth": {
@@ -967,52 +909,44 @@
             "description": "Maximum depth to recurse into subdirectories",
             "maximum": 3,
             "minimum": 0,
-            "title": "Max Depth",
             "type": "integer"
           },
           "start_index": {
             "default": 0,
             "description": "Starting index for pagination (0-based)",
             "minimum": 0,
-            "title": "Start Index",
             "type": "integer"
           },
           "limit": {
             "default": 25,
             "description": "Maximum number of items to return (0 means no limit)",
             "minimum": 0,
-            "title": "Limit",
             "type": "integer"
           },
           "pattern": {
             "default": "",
             "description": "Glob pattern to filter file paths",
-            "title": "Pattern",
             "type": "string"
           }
         },
-        "type": "object",
-        "title": "list_filesArguments"
+        "type": "object"
       },
       "name": "list_files",
       "outputSchema": {
         "properties": {
           "kind": {
             "description": "What this result is — 'cell.read', 'notebooks.list' and so on. Lets a client tell one answer from another without matching prose.",
-            "title": "Kind",
             "type": "string"
           },
           "result": {
             "default": null,
-            "description": "The answer itself: a message, the rows of a listing, or the outputs of an execution in order.",
-            "title": "Result"
+            "description": "The answer itself: a message, the rows of a listing, or the outputs of an execution in order."
           },
           "columns": {
             "description": "The header, in order.",
             "items": {
               "type": "string"
             },
-            "title": "Columns",
             "type": "array"
           },
           "items": {
@@ -1021,13 +955,11 @@
               "additionalProperties": true,
               "type": "object"
             },
-            "title": "Items",
             "type": "array"
           },
           "count": {
             "default": 0,
             "description": "How many rows.",
-            "title": "Count",
             "type": "integer"
           }
         },
@@ -1050,28 +982,24 @@
       "description": "List all available kernels in the Jupyter server.\n\nThis tool shows all running and available kernel sessions on the Jupyter server,\nincluding their IDs, names, states, connection information, and kernel specifications.\nUseful for monitoring kernel resources and identifying specific kernels for connection.\n",
       "inputSchema": {
         "properties": {},
-        "type": "object",
-        "title": "list_kernelsArguments"
+        "type": "object"
       },
       "name": "list_kernels",
       "outputSchema": {
         "properties": {
           "kind": {
             "description": "What this result is — 'cell.read', 'notebooks.list' and so on. Lets a client tell one answer from another without matching prose.",
-            "title": "Kind",
             "type": "string"
           },
           "result": {
             "default": null,
-            "description": "The answer itself: a message, the rows of a listing, or the outputs of an execution in order.",
-            "title": "Result"
+            "description": "The answer itself: a message, the rows of a listing, or the outputs of an execution in order."
           },
           "columns": {
             "description": "The header, in order.",
             "items": {
               "type": "string"
             },
-            "title": "Columns",
             "type": "array"
           },
           "items": {
@@ -1080,13 +1008,11 @@
               "additionalProperties": true,
               "type": "object"
             },
-            "title": "Items",
             "type": "array"
           },
           "count": {
             "default": 0,
             "description": "How many rows.",
-            "title": "Count",
             "type": "integer"
           }
         },
@@ -1109,28 +1035,24 @@
       "description": "List all notebooks that have been used via use_notebook tool",
       "inputSchema": {
         "properties": {},
-        "type": "object",
-        "title": "list_notebooksArguments"
+        "type": "object"
       },
       "name": "list_notebooks",
       "outputSchema": {
         "properties": {
           "kind": {
             "description": "What this result is — 'cell.read', 'notebooks.list' and so on. Lets a client tell one answer from another without matching prose.",
-            "title": "Kind",
             "type": "string"
           },
           "result": {
             "default": null,
-            "description": "The answer itself: a message, the rows of a listing, or the outputs of an execution in order.",
-            "title": "Result"
+            "description": "The answer itself: a message, the rows of a listing, or the outputs of an execution in order."
           },
           "columns": {
             "description": "The header, in order.",
             "items": {
               "type": "string"
             },
-            "title": "Columns",
             "type": "array"
           },
           "items": {
@@ -1139,13 +1061,11 @@
               "additionalProperties": true,
               "type": "object"
             },
-            "title": "Items",
             "type": "array"
           },
           "count": {
             "default": 0,
             "description": "How many rows.",
-            "title": "Count",
             "type": "integer"
           }
         },
@@ -1168,21 +1088,18 @@
       "description": "List launched code sandboxes that can be used as alternatives to kernels.",
       "inputSchema": {
         "properties": {},
-        "type": "object",
-        "title": "list_sandboxesArguments"
+        "type": "object"
       },
       "name": "list_sandboxes",
       "outputSchema": {
         "properties": {
           "kind": {
             "description": "What this result is — 'cell.read', 'notebooks.list' and so on. Lets a client tell one answer from another without matching prose.",
-            "title": "Kind",
             "type": "string"
           },
           "result": {
             "default": null,
-            "description": "The answer itself: a message, the rows of a listing, or the outputs of an execution in order.",
-            "title": "Result"
+            "description": "The answer itself: a message, the rows of a listing, or the outputs of an execution in order."
           }
         },
         "required": [
@@ -1215,8 +1132,7 @@
               }
             ],
             "default": null,
-            "description": "Index of the cell to move (0-based). Omit when passing source_cell_id.",
-            "title": "Source Index"
+            "description": "Index of the cell to move (0-based). Omit when passing source_cell_id."
           },
           "target_index": {
             "anyOf": [
@@ -1229,8 +1145,7 @@
               }
             ],
             "default": null,
-            "description": "Destination index where the cell will end up (0-based). Omit when passing target_cell_id.",
-            "title": "Target Index"
+            "description": "Destination index where the cell will end up (0-based). Omit when passing target_cell_id."
           },
           "notebook_name": {
             "anyOf": [
@@ -1242,8 +1157,7 @@
               }
             ],
             "default": null,
-            "description": "Target this specific connected notebook instead of the currently activated one. Use when multiple clients share this server, to avoid racing the shared 'current notebook' pointer. Omit to use the currently activated notebook.",
-            "title": "Notebook Name"
+            "description": "Target this specific connected notebook instead of the currently activated one. Use when multiple clients share this server, to avoid racing the shared 'current notebook' pointer. Omit to use the currently activated notebook."
           },
           "source_cell_id": {
             "anyOf": [
@@ -1255,8 +1169,7 @@
               }
             ],
             "default": null,
-            "description": "Address the cell to move by its id rather than its index.",
-            "title": "Source Cell Id"
+            "description": "Address the cell to move by its id rather than its index."
           },
           "target_cell_id": {
             "anyOf": [
@@ -1268,25 +1181,21 @@
               }
             ],
             "default": null,
-            "description": "Put the moved cell where this cell is now, addressed by id rather than by an index that the move itself will shift.",
-            "title": "Target Cell Id"
+            "description": "Put the moved cell where this cell is now, addressed by id rather than by an index that the move itself will shift."
           }
         },
-        "type": "object",
-        "title": "move_cellArguments"
+        "type": "object"
       },
       "name": "move_cell",
       "outputSchema": {
         "properties": {
           "kind": {
             "description": "What this result is — 'cell.read', 'notebooks.list' and so on. Lets a client tell one answer from another without matching prose.",
-            "title": "Kind",
             "type": "string"
           },
           "result": {
             "default": null,
-            "description": "The answer itself: a message, the rows of a listing, or the outputs of an execution in order.",
-            "title": "Result"
+            "description": "The answer itself: a message, the rows of a listing, or the outputs of an execution in order."
           }
         },
         "required": [
@@ -1319,12 +1228,10 @@
               }
             ],
             "default": null,
-            "description": "Index of the cell to overwrite (0-based). Omit when passing cell_id.",
-            "title": "Cell Index"
+            "description": "Index of the cell to overwrite (0-based). Omit when passing cell_id."
           },
           "cell_source": {
             "description": "New complete cell source",
-            "title": "Cell Source",
             "type": "string"
           },
           "notebook_name": {
@@ -1337,8 +1244,7 @@
               }
             ],
             "default": null,
-            "description": "Target this specific connected notebook instead of the currently activated one. Use when multiple clients share this server, to avoid racing the shared 'current notebook' pointer. Omit to use the currently activated notebook.",
-            "title": "Notebook Name"
+            "description": "Target this specific connected notebook instead of the currently activated one. Use when multiple clients share this server, to avoid racing the shared 'current notebook' pointer. Omit to use the currently activated notebook."
           },
           "cell_id": {
             "anyOf": [
@@ -1350,28 +1256,24 @@
               }
             ],
             "default": null,
-            "description": "Address the cell by its notebook cell id instead of its index. An index is a position, and a position stops being true the moment anyone inserts a cell above it; an id does not. Every result says which id it acted on, so read a cell once and address it by id afterwards. Given both, the id wins.",
-            "title": "Cell Id"
+            "description": "Address the cell by its notebook cell id instead of its index. An index is a position, and a position stops being true the moment anyone inserts a cell above it; an id does not. Every result says which id it acted on, so read a cell once and address it by id afterwards. Given both, the id wins."
           }
         },
         "required": [
           "cell_source"
         ],
-        "type": "object",
-        "title": "overwrite_cell_sourceArguments"
+        "type": "object"
       },
       "name": "overwrite_cell_source",
       "outputSchema": {
         "properties": {
           "kind": {
             "description": "What this result is — 'cell.read', 'notebooks.list' and so on. Lets a client tell one answer from another without matching prose.",
-            "title": "Kind",
             "type": "string"
           },
           "result": {
             "default": null,
-            "description": "The answer itself: a message, the rows of a listing, or the outputs of an execution in order.",
-            "title": "Result"
+            "description": "The answer itself: a message, the rows of a listing, or the outputs of an execution in order."
           }
         },
         "required": [
@@ -1404,13 +1306,11 @@
               }
             ],
             "default": null,
-            "description": "Index of the cell to read (0-based). Omit when passing cell_id.",
-            "title": "Cell Index"
+            "description": "Index of the cell to read (0-based). Omit when passing cell_id."
           },
           "include_outputs": {
             "default": true,
             "description": "Include outputs in the response (only for code cells)",
-            "title": "Include Outputs",
             "type": "boolean"
           },
           "notebook_name": {
@@ -1423,8 +1323,7 @@
               }
             ],
             "default": null,
-            "description": "Target this specific connected notebook instead of the currently activated one. Use when multiple clients share this server, to avoid racing the shared 'current notebook' pointer. Omit to use the currently activated notebook.",
-            "title": "Notebook Name"
+            "description": "Target this specific connected notebook instead of the currently activated one. Use when multiple clients share this server, to avoid racing the shared 'current notebook' pointer. Omit to use the currently activated notebook."
           },
           "cell_id": {
             "anyOf": [
@@ -1436,42 +1335,35 @@
               }
             ],
             "default": null,
-            "description": "Address the cell by its notebook cell id instead of its index. An index is a position, and a position stops being true the moment anyone inserts a cell above it; an id does not. Every result says which id it acted on, so read a cell once and address it by id afterwards. Given both, the id wins.",
-            "title": "Cell Id"
+            "description": "Address the cell by its notebook cell id instead of its index. An index is a position, and a position stops being true the moment anyone inserts a cell above it; an id does not. Every result says which id it acted on, so read a cell once and address it by id afterwards. Given both, the id wins."
           }
         },
-        "type": "object",
-        "title": "read_cellArguments"
+        "type": "object"
       },
       "name": "read_cell",
       "outputSchema": {
         "properties": {
           "kind": {
             "description": "What this result is — 'cell.read', 'notebooks.list' and so on. Lets a client tell one answer from another without matching prose.",
-            "title": "Kind",
             "type": "string"
           },
           "result": {
             "default": null,
-            "description": "The answer itself: a message, the rows of a listing, or the outputs of an execution in order.",
-            "title": "Result"
+            "description": "The answer itself: a message, the rows of a listing, or the outputs of an execution in order."
           },
           "outputs": {
             "description": "The outputs in order: text as text, an image as its own object.",
             "items": {},
-            "title": "Outputs",
             "type": "array"
           },
           "count": {
             "default": 0,
             "description": "How many outputs.",
-            "title": "Count",
             "type": "integer"
           },
           "images": {
             "default": 0,
             "description": "How many of them are images.",
-            "title": "Images",
             "type": "integer"
           }
         },
@@ -1496,7 +1388,6 @@
         "properties": {
           "notebook_name": {
             "description": "Notebook identifier to read",
-            "title": "Notebook Name",
             "type": "string"
           },
           "response_format": {
@@ -1506,27 +1397,23 @@
               "brief",
               "detailed"
             ],
-            "title": "Response Format",
             "type": "string"
           },
           "start_index": {
             "default": 0,
             "description": "Starting index for pagination (0-based)",
             "minimum": 0,
-            "title": "Start Index",
             "type": "integer"
           },
           "limit": {
             "default": 20,
             "description": "Maximum number of items to return (0 means no limit)",
             "minimum": 0,
-            "title": "Limit",
             "type": "integer"
           },
           "search": {
             "default": "",
             "description": "Only return cells whose source contains this text (case-insensitive). Empty string means no filter",
-            "title": "Search",
             "type": "string"
           },
           "cell_type": {
@@ -1544,8 +1431,7 @@
               }
             ],
             "default": null,
-            "description": "Only return cells of this type. Omit to return cells of every type",
-            "title": "Cell Type"
+            "description": "Only return cells of this type. Omit to return cells of every type"
           },
           "selector": {
             "anyOf": [
@@ -1557,28 +1443,24 @@
               }
             ],
             "default": null,
-            "description": "RFC 9535 JSONPath query selecting the cells to return; cannot be combined with search or cell_type. It runs against the notebook as in the .ipynb file (each cell's source joined into one string) and must select elements of $.cells. Code cells containing read_csv: $.cells[?@.cell_type == 'code' && search(@.source, 'read_csv')]. Cells tagged mycustomtag: $.cells[?@.metadata.tags[?@ == 'mycustomtag']]. Omit for no selector",
-            "title": "Selector"
+            "description": "RFC 9535 JSONPath query selecting the cells to return; cannot be combined with search or cell_type. It runs against the notebook as in the .ipynb file (each cell's source joined into one string) and must select elements of $.cells. Code cells containing read_csv: $.cells[?@.cell_type == 'code' && search(@.source, 'read_csv')]. Cells tagged mycustomtag: $.cells[?@.metadata.tags[?@ == 'mycustomtag']]. Omit for no selector"
           }
         },
         "required": [
           "notebook_name"
         ],
-        "type": "object",
-        "title": "read_notebookArguments"
+        "type": "object"
       },
       "name": "read_notebook",
       "outputSchema": {
         "properties": {
           "kind": {
             "description": "What this result is — 'cell.read', 'notebooks.list' and so on. Lets a client tell one answer from another without matching prose.",
-            "title": "Kind",
             "type": "string"
           },
           "result": {
             "default": null,
-            "description": "The answer itself: a message, the rows of a listing, or the outputs of an execution in order.",
-            "title": "Result"
+            "description": "The answer itself: a message, the rows of a listing, or the outputs of an execution in order."
           }
         },
         "required": [
@@ -1602,28 +1484,24 @@
         "properties": {
           "notebook_name": {
             "description": "Notebook identifier to restart",
-            "title": "Notebook Name",
             "type": "string"
           }
         },
         "required": [
           "notebook_name"
         ],
-        "type": "object",
-        "title": "restart_notebookArguments"
+        "type": "object"
       },
       "name": "restart_notebook",
       "outputSchema": {
         "properties": {
           "kind": {
             "description": "What this result is — 'cell.read', 'notebooks.list' and so on. Lets a client tell one answer from another without matching prose.",
-            "title": "Kind",
             "type": "string"
           },
           "result": {
             "default": null,
-            "description": "The answer itself: a message, the rows of a listing, or the outputs of an execution in order.",
-            "title": "Result"
+            "description": "The answer itself: a message, the rows of a listing, or the outputs of an execution in order."
           }
         },
         "required": [
@@ -1647,28 +1525,24 @@
         "properties": {
           "sandbox_name": {
             "description": "Sandbox name to terminate and unregister",
-            "title": "Sandbox Name",
             "type": "string"
           }
         },
         "required": [
           "sandbox_name"
         ],
-        "type": "object",
-        "title": "terminate_sandboxArguments"
+        "type": "object"
       },
       "name": "terminate_sandbox",
       "outputSchema": {
         "properties": {
           "kind": {
             "description": "What this result is — 'cell.read', 'notebooks.list' and so on. Lets a client tell one answer from another without matching prose.",
-            "title": "Kind",
             "type": "string"
           },
           "result": {
             "default": null,
-            "description": "The answer itself: a message, the rows of a listing, or the outputs of an execution in order.",
-            "title": "Result"
+            "description": "The answer itself: a message, the rows of a listing, or the outputs of an execution in order."
           }
         },
         "required": [
@@ -1692,28 +1566,24 @@
         "properties": {
           "notebook_name": {
             "description": "Notebook identifier to disconnect",
-            "title": "Notebook Name",
             "type": "string"
           }
         },
         "required": [
           "notebook_name"
         ],
-        "type": "object",
-        "title": "unuse_notebookArguments"
+        "type": "object"
       },
       "name": "unuse_notebook",
       "outputSchema": {
         "properties": {
           "kind": {
             "description": "What this result is — 'cell.read', 'notebooks.list' and so on. Lets a client tell one answer from another without matching prose.",
-            "title": "Kind",
             "type": "string"
           },
           "result": {
             "default": null,
-            "description": "The answer itself: a message, the rows of a listing, or the outputs of an execution in order.",
-            "title": "Result"
+            "description": "The answer itself: a message, the rows of a listing, or the outputs of an execution in order."
           }
         },
         "required": [
@@ -1737,7 +1607,6 @@
         "properties": {
           "notebook_path": {
             "description": "Path to the notebook file, relative to the Jupyter server root (e.g. 'notebook.ipynb')",
-            "title": "Notebook Path",
             "type": "string"
           },
           "notebook_name": {
@@ -1750,8 +1619,7 @@
               }
             ],
             "default": null,
-            "description": "Optional unique identifier for the notebook. When omitted, defaults to the notebook path.",
-            "title": "Notebook Name"
+            "description": "Optional unique identifier for the notebook. When omitted, defaults to the notebook path."
           },
           "mode": {
             "default": "connect",
@@ -1760,7 +1628,6 @@
               "connect",
               "create"
             ],
-            "title": "Mode",
             "type": "string"
           },
           "kernel_id": {
@@ -1773,28 +1640,24 @@
               }
             ],
             "default": null,
-            "description": "Existing kernel to use for this notebook. When provided, use_notebook verifies it is alive and creates a Jupyter session binding the notebook to it when no session exists (or switches an already-connected notebook to that kernel). When omitted, a sandbox already selected with use_sandbox is reused; otherwise, if the notebook has a live Jupyter session, use_notebook triggers use_sandbox for that session and says so in the reply. With neither, no kernel is created. Pass 'NEW' to start an isolated kernel.",
-            "title": "Kernel Id"
+            "description": "Existing kernel to use for this notebook. When provided, use_notebook verifies it is alive and creates a Jupyter session binding the notebook to it when no session exists (or switches an already-connected notebook to that kernel). When omitted, a sandbox already selected with use_sandbox is reused; otherwise, if the notebook has a live Jupyter session, use_notebook triggers use_sandbox for that session and says so in the reply. With neither, no kernel is created. Pass 'NEW' to start an isolated kernel."
           }
         },
         "required": [
           "notebook_path"
         ],
-        "type": "object",
-        "title": "use_notebookArguments"
+        "type": "object"
       },
       "name": "use_notebook",
       "outputSchema": {
         "properties": {
           "kind": {
             "description": "What this result is — 'cell.read', 'notebooks.list' and so on. Lets a client tell one answer from another without matching prose.",
-            "title": "Kind",
             "type": "string"
           },
           "result": {
             "default": null,
-            "description": "The answer itself: a message, the rows of a listing, or the outputs of an execution in order.",
-            "title": "Result"
+            "description": "The answer itself: a message, the rows of a listing, or the outputs of an execution in order."
           }
         },
         "required": [
@@ -1818,28 +1681,24 @@
         "properties": {
           "notebook_name": {
             "description": "Identifier of an already-connected notebook to activate (registered earlier via use_notebook).",
-            "title": "Notebook Name",
             "type": "string"
           }
         },
         "required": [
           "notebook_name"
         ],
-        "type": "object",
-        "title": "use_notebook_by_nameArguments"
+        "type": "object"
       },
       "name": "use_notebook_by_name",
       "outputSchema": {
         "properties": {
           "kind": {
             "description": "What this result is — 'cell.read', 'notebooks.list' and so on. Lets a client tell one answer from another without matching prose.",
-            "title": "Kind",
             "type": "string"
           },
           "result": {
             "default": null,
-            "description": "The answer itself: a message, the rows of a listing, or the outputs of an execution in order.",
-            "title": "Result"
+            "description": "The answer itself: a message, the rows of a listing, or the outputs of an execution in order."
           }
         },
         "required": [
@@ -1871,25 +1730,21 @@
               }
             ],
             "default": null,
-            "description": "Sandbox name to activate for execute_code. Pass null/empty to disable sandbox routing and return to Jupyter kernels.",
-            "title": "Sandbox Name"
+            "description": "Sandbox name to activate for execute_code. Pass null/empty to disable sandbox routing and return to Jupyter kernels."
           }
         },
-        "type": "object",
-        "title": "use_sandboxArguments"
+        "type": "object"
       },
       "name": "use_sandbox",
       "outputSchema": {
         "properties": {
           "kind": {
             "description": "What this result is — 'cell.read', 'notebooks.list' and so on. Lets a client tell one answer from another without matching prose.",
-            "title": "Kind",
             "type": "string"
           },
           "result": {
             "default": null,
-            "description": "The answer itself: a message, the rows of a listing, or the outputs of an execution in order.",
-            "title": "Result"
+            "description": "The answer itself: a message, the rows of a listing, or the outputs of an execution in order."
           }
         },
         "required": [
