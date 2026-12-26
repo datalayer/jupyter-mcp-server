@@ -594,6 +594,39 @@ class UseNotebookTool(BaseTool):
                     return f"The path '{notebook_path}' is not the correct path for notebook '{notebook_name}'. Do you mean connect to '{notebook_manager.get_notebook_path(notebook_name)}'?"
         # add new notebook to notebook_manager
         else:
+            # `kernel_id=NEW` is a request, not an id: it names no kernel to
+            # look up but asks for an isolated one.
+            request_new_kernel = is_new_kernel_request(kernel_id)
+            if request_new_kernel:
+                kernel_id = None
+
+            # Reject an unknown kernel_id before anything is created, so a
+            # refused call does not leave a notebook file behind that blocks
+            # the retry with "already exists" (#532).
+            if (
+                mode == ServerMode.MCP_SERVER
+                and sandbox_server_client is not None
+                and kernel_id is not None
+                # The Jupyter kernel list can only vouch for a Jupyter
+                # kernel; another variant's sandbox is resolved below.
+                and not config.uses_sandbox_variant()
+            ):
+                kernels = sandbox_server_client.kernels.list_kernels()
+                if not any(kernel.id == kernel_id for kernel in kernels):
+                    return (
+                        f"Kernel '{kernel_id}' not found in jupyter server, please "
+                        "check whether the kernel already exists using 'list_kernels' tool."
+                    )
+            elif mode == ServerMode.JUPYTER_SERVER and kernel_manager is not None and kernel_id:
+                kernel_exists = False
+                get_kernel = getattr(kernel_manager, "get_kernel", None)
+                if callable(get_kernel):
+                    kernel_exists = get_kernel(kernel_id) is not None
+                if not kernel_exists and hasattr(kernel_manager, "__contains__"):
+                    kernel_exists = kernel_id in kernel_manager
+                if not kernel_exists:
+                    return f"Kernel '{kernel_id}' not found in local kernel manager."
+
             # Create notebook if needed
             # This runs before the kernel and the Jupyter session below, which are
             # both pointed at notebook_path and so need the file to exist already.
@@ -639,12 +672,6 @@ class UseNotebookTool(BaseTool):
                         session.headers["X-XSRFToken"] = xsrf_token
                     document_server_client.contents.create_notebook(notebook_path, content=content)
 
-            # `kernel_id=NEW` is a request, not an id: it names no kernel to
-            # look up but asks for an isolated one.
-            request_new_kernel = is_new_kernel_request(kernel_id)
-            if request_new_kernel:
-                kernel_id = None
-
             # Which client can answer "what is running here?".
             #
             # Only Jupyter exposes sessions; a non-Jupyter sandbox variant
@@ -675,17 +702,6 @@ class UseNotebookTool(BaseTool):
             # Create/connect the backend according to the server mode.
             if mode == ServerMode.MCP_SERVER and sandbox_server_client is not None:
                 if kernel_id is not None:
-                    # The Jupyter kernel list can only vouch for a Jupyter
-                    # kernel; another variant's sandbox is resolved below.
-                    if not config.uses_sandbox_variant():
-                        kernels = sandbox_server_client.kernels.list_kernels()
-                        kernel_exists = any(kernel.id == kernel_id for kernel in kernels)
-                        if not kernel_exists:
-                            return (
-                                f"Kernel '{kernel_id}' not found in jupyter server, please "
-                                "check whether the kernel already exists using 'list_kernels' tool."
-                            )
-
                     from jupyter_mcp_server.utils import create_code_sandbox
 
                     kernel = create_code_sandbox(
@@ -790,15 +806,7 @@ class UseNotebookTool(BaseTool):
             elif mode == ServerMode.JUPYTER_SERVER and kernel_manager is not None:
                 # JUPYTER_SERVER mode: use the local kernel/session managers.
                 if kernel_id:
-                    # Connect to an existing kernel and verify it is alive.
-                    kernel_exists = False
-                    get_kernel = getattr(kernel_manager, "get_kernel", None)
-                    if callable(get_kernel):
-                        kernel_exists = get_kernel(kernel_id) is not None
-                    if not kernel_exists and hasattr(kernel_manager, "__contains__"):
-                        kernel_exists = kernel_id in kernel_manager
-                    if not kernel_exists:
-                        return f"Kernel '{kernel_id}' not found in local kernel manager."
+                    # Existence was already verified before the notebook was created.
                     kernel = {"id": kernel_id}
                     info_list.append(f"[INFO] Connected to kernel '{kernel_id}'.")
 

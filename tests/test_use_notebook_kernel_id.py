@@ -137,3 +137,34 @@ async def test_use_notebook__hands_the_id_to_the_extension_for_another_variant(
     assert seen_config["code_sandbox_id"] == EXISTING_KERNEL_ID
     assert notebook_manager.get_code_sandbox_id("demo") == EXISTING_KERNEL_ID
     assert recorded_sandbox_kwargs == {}, "the Jupyter client must not be built"
+
+
+@pytest.mark.asyncio
+async def test_use_notebook__unknown_kernel_id_does_not_create_the_notebook(
+    recorded_sandbox_kwargs,
+):
+    """create mode must refuse the kernel_id before the file is written (#532)."""
+    set_config(code_sandbox_url=SANDBOX_URL)
+    created = []
+
+    class EmptyServerClient(FakeServerClient):
+        contents = SimpleNamespace(list_directory=lambda path: [])
+
+    document_client = SimpleNamespace(
+        contents=SimpleNamespace(create_notebook=lambda path, content=None: created.append(path))
+    )
+
+    reply = await UseNotebookTool().execute(
+        mode=ServerMode.MCP_SERVER,
+        sandbox_server_client=EmptyServerClient(),
+        document_server_client=document_client,
+        notebook_manager=NotebookManager(),
+        notebook_name="demo",
+        notebook_path="nb.ipynb",
+        use_mode="create",
+        code_sandbox_url=SANDBOX_URL,
+        kernel_id="no-such-kernel",
+    )
+
+    assert "not found" in reply
+    assert created == []
