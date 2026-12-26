@@ -6,6 +6,7 @@
 
 import asyncio
 import logging
+from urllib.parse import parse_qs, urlsplit, urlunsplit
 
 import requests
 
@@ -26,6 +27,27 @@ def _unset(value: str | None) -> bool:
     return value is None or value.lower() in ("none", "null", "")
 
 
+def _normalize_jupyter_url(
+    jupyter_url: str, jupyter_token: str | None
+) -> tuple[str, str | None]:
+    """Strip query/fragment from `jupyter_url` and extract `?token=` if unset.
+
+    `jupyter server list` prints URLs such as `http://127.0.0.1:8888/?token=...`.
+    Appending `/api/status` onto a query-bearing URL puts `/api/status` inside
+    the query value instead of the path, and storing the raw URL leaves later
+    `urljoin` calls unauthenticated.
+    """
+    parsed = urlsplit(jupyter_url)
+    effective_token = jupyter_token
+    if _unset(effective_token) and parsed.query:
+        query_tokens = parse_qs(parsed.query).get("token")
+        if query_tokens and query_tokens[0]:
+            effective_token = query_tokens[0]
+    clean_path = parsed.path.rstrip("/")
+    clean_url = urlunsplit((parsed.scheme, parsed.netloc, clean_path, "", ""))
+    return clean_url, effective_token
+
+
 def _check_jupyter_server(jupyter_url: str, jupyter_token: str | None) -> None:
     """Ask the server for `/api/status` with the token the agent was given.
 
@@ -38,8 +60,11 @@ def _check_jupyter_server(jupyter_url: str, jupyter_token: str | None) -> None:
         RuntimeError: The server can't be reached, rejects the token, or
             doesn't answer `/api/status` with a 200.
     """
-    url = f"{jupyter_url.rstrip('/')}/api/status"
-    headers = {"Authorization": f"token {jupyter_token}"} if not _unset(jupyter_token) else {}
+    clean_url, effective_token = _normalize_jupyter_url(jupyter_url, jupyter_token)
+    url = f"{clean_url.rstrip('/')}/api/status"
+    headers = (
+        {"Authorization": f"token {effective_token}"} if not _unset(effective_token) else {}
+    )
     try:
         response = requests.get(url, headers=headers, timeout=_STATUS_TIMEOUT_SECONDS)
     except requests.exceptions.RequestException as error:
@@ -107,6 +132,8 @@ class ConnectJupyterTool(BaseTool):
             )
             logger.error(error_msg)
             raise RuntimeError(error_msg)
+
+        jupyter_url, jupyter_token = _normalize_jupyter_url(jupyter_url, jupyter_token)
 
         if document_provider == "jupyter":
             try:
