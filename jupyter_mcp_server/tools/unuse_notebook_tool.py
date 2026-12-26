@@ -79,12 +79,17 @@ class UnuseNotebookTool(BaseTool):
             return f"Invalid mode: {mode}"
 
         if success:
-            await HookRegistry.get_instance().fire(
-                HookEvent.KERNEL_LIFECYCLE,
-                event_type="stopped",
-                kernel_id=released_id,
-                kernel_name=notebook_name,
+            still_in_use = released_id != "unknown" and any(
+                notebook_manager.get_code_sandbox_id(other_name) == released_id
+                for other_name in notebook_manager.list_all_notebooks()
             )
+            if not still_in_use:
+                await HookRegistry.get_instance().fire(
+                    HookEvent.KERNEL_LIFECYCLE,
+                    event_type="stopped",
+                    kernel_id=released_id,
+                    kernel_name=notebook_name,
+                )
             message = f"Notebook '{notebook_name}' unused successfully."
 
             if was_current:
