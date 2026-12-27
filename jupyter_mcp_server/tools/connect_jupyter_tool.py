@@ -96,6 +96,11 @@ class ConnectJupyterTool(BaseTool):
             Success message with connection information
         """
 
+        # Before anything logs or echoes the URL: one copied from `jupyter server
+        # list` carries the token in its query string.
+        if not _unset(jupyter_url):
+            jupyter_url, jupyter_token = _normalize_jupyter_url(jupyter_url, jupyter_token)
+
         logger.info(
             f"Connecting to Jupyter server - URL: {jupyter_url}, "
             f"Token: {'***' if jupyter_token else 'None'}"
@@ -127,8 +132,6 @@ class ConnectJupyterTool(BaseTool):
             )
             logger.error(error_msg)
             raise RuntimeError(error_msg)
-
-        jupyter_url, jupyter_token = _normalize_jupyter_url(jupyter_url, jupyter_token)
 
         if document_provider == "jupyter":
             try:
