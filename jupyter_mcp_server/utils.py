@@ -372,7 +372,7 @@ def do_start(
     sandbox_gpu: str | None = None,
     code_sandbox_password: str | None = None,
     document_password: str | None = None,
-    notebook_toolset: str = "notebooks-loro",
+    notebook_toolset: str = "notebooks",
 ):
     """Shared startup routine used by Typer CLI surfaces."""
 

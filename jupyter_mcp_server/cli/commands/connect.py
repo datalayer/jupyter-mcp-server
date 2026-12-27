@@ -29,7 +29,7 @@ class NotebookToolset(str, Enum):
     """The toolset the notebook tools are offered in: the name is the choice
     of how the shared notebooks are opened."""
 
-    loro = "notebooks-loro"
+    loro = "notebooks"
     yjs = "notebooks-yjs"
 
 

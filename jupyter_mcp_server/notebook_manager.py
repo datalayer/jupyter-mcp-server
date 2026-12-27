@@ -43,7 +43,7 @@ from loro_sync.client import RoomClient, RoomError, RoomRefused
 from loro_sync.protocol import CLOSE_OPEN_ELSEWHERE, KIND_NOTEBOOK, parse_room_path
 
 from .__version__ import __version__
-from .config import NOTEBOOKS_LORO, NOTEBOOKS_YJS, caller_token, get_config
+from .config import NOTEBOOKS, NOTEBOOKS_YJS, caller_token, get_config
 
 if TYPE_CHECKING:
     from code_sandboxes import CodeSandboxClient
@@ -498,7 +498,7 @@ class NotebookConnection:
         )
         path = self.notebook_info.get("path", config.document_id)
 
-        if config.notebook_toolset == NOTEBOOKS_LORO:
+        if config.notebook_toolset == NOTEBOOKS:
             return await self._enter_room(server_url, token, path, config, bool(forwarded))
 
         from jupyter_mcp_server.server_context import ServerContext

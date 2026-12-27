@@ -12,6 +12,18 @@ only. Upgrade with `pip install -U "jupyter-mcp-server>=2"`.
 
 :::
 
+## Jupyter MCP Server 2.4
+
+**The default toolset is named `notebooks`.** Releases 2.3.0 and 2.3.1 offered
+the notebook tools under `notebooks-loro`. From 2.4.0 the default toolset has
+its plain name back: `notebooks` opens shared notebooks in Loro rooms, and
+`notebooks-yjs` opens them in the Yjs rooms of `jupyter-collaboration`.
+
+- A client that asks for `notebooks` (`/mcp?only=notebooks`) gets the Loro rooms.
+- `notebooks-loro` names nothing any more: a URL, `--notebook-toolset` or
+  `JUPYTER_MCP_NOTEBOOK_TOOLSET` set to it is refused. Set it to `notebooks`.
+- `notebooks-yjs` and the tools keep their names.
+
 ## Jupyter MCP Server 2.3
 
 **Notebooks are opened in [Loro](https://loro.dev) rooms.** Until now the server
@@ -21,12 +33,13 @@ one JupyterLab and the Datalayer notebooks are in, and stays in it.
 
 ### What changes
 
-- **The toolset is renamed: `notebooks-loro` or `notebooks-yjs`.** There is no
-  `notebooks` toolset any more. The notebook tools are offered under one of two
-  names, and the name says how the shared notebooks are opened: `notebooks-loro`
-  (the default) or `notebooks-yjs`. A server offers the one it is set to. A URL
-  that asked for `notebooks` (`/mcp?only=notebooks`) asks for `notebooks-loro`
-  now; pick `notebooks-yjs` to stay on Yjs. The tools keep their names.
+- **The toolset is `notebooks` or `notebooks-yjs`.** The notebook tools are
+  offered under one of two names, and the name says how the shared notebooks
+  are opened: `notebooks`, the default, opens them in Loro rooms;
+  `notebooks-yjs` opens them in the Yjs rooms of `jupyter-collaboration`. A
+  server offers the one it is set to. A URL that asked for `notebooks`
+  (`/mcp?only=notebooks`) changes nothing and gets the Loro rooms; pick
+  `notebooks-yjs` to stay on Yjs. The tools keep their names.
 - **Loro is the default.** On a Jupyter Server the rooms are those of
   `jupyter-server-nbmodel` (`PUT /api/loro/session/{path}`, then
   `/api/loro/ws/notebook/{roomId}`); on Datalayer, those of spacer
@@ -64,9 +77,8 @@ jupyter-mcp-server start --notebook-toolset notebooks-yjs ...
 JUPYTER_MCP_NOTEBOOK_TOOLSET=notebooks-yjs jupyter-mcp-server start ...
 ```
 
-The setting takes `notebooks-loro` or `notebooks-yjs` and nothing else: any
-other value, `notebooks` included, stops the server at start with a message
-naming the two. There is no separate backend setting beside it.
+The setting takes `notebooks` or `notebooks-yjs` and nothing else: any
+other value stops the server at start with a message naming the two. There is no separate backend setting beside it.
 
 The document server must run Yjs too. On a Jupyter Server that is
 `jupyter-collaboration` together with
@@ -95,7 +107,7 @@ working on the notebook on the same backend, then call the tool again.
 
 | Was | Is |
 |---|---|
-| the `notebooks` toolset | `notebooks-loro` (default) or `notebooks-yjs`; `notebooks` names nothing |
+| the `notebooks` toolset, on Yjs | `notebooks` opens Loro rooms; the Yjs rooms are in `notebooks-yjs` |
 | Yjs rooms of `jupyter-collaboration`, always | Loro rooms by default; Yjs with `--notebook-toolset notebooks-yjs` and the `yjs` extra |
 | `jupyter-collaboration`, `pycrdt` installed with the package | in the `yjs` extra |
 | `jupyter-server-nbmodel` any version on the Jupyter Server | 0.3.0 or later |
@@ -171,8 +183,8 @@ registered at all.
 
 **This server's own tools are contributions too.** `use_notebook`,
 `execute_cell`, `list_notebooks` and the other seventeen are offered by a
-built-in extension, in the `notebooks` toolset (renamed in 2.3: `notebooks-loro`
-or `notebooks-yjs`). Two things follow: an
+built-in extension, in the `notebooks` toolset (`notebooks-yjs` on a server
+set to Yjs, since 2.3). Two things follow: an
 extension can narrow one by naming it in `tool_extensions()`, instead of
 reaching into the running server's tool manager to take the original off and
 register a replacement; and a host that builds a server per toolset selection

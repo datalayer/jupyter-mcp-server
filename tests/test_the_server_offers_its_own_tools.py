@@ -62,8 +62,8 @@ class TestWhatTheServerShips:
 
     def test_they_are_one_toolset_a_client_can_ask_for(self):
         extension = CoreToolsExtension()
-        assert [toolset.name for toolset in extension.toolsets()] == ["notebooks-loro"]
-        assert all(spec.toolset == "notebooks-loro" for spec in extension.tools())
+        assert [toolset.name for toolset in extension.toolsets()] == ["notebooks"]
+        assert all(spec.toolset == "notebooks" for spec in extension.tools())
 
     def test_the_toolset_is_named_for_how_the_notebooks_are_opened(self):
         """A server set to Yjs offers `notebooks-yjs`, and only that."""
@@ -101,18 +101,18 @@ class TestAHostBuildsAServerThatHasThem:
         monkeypatch.setenv(EXTENSIONS_ENV, "none-but-this-server")
         manager = ExtensionManager()
         manager.discover()
-        built = manager.host.build(parse_selection("only=notebooks-loro"))
+        built = manager.host.build(parse_selection("only=notebooks"))
         assert set(built.tool_names) == set(SCAFFOLD_TOOLS)
 
-    def test_there_is_no_bare_notebooks_toolset(self):
-        """No alias: `notebooks` names nothing, the host says so, and a
+    def test_there_is_no_notebooks_loro_toolset(self):
+        """No alias: `notebooks-loro` names nothing, the host says so, and a
         client that asked for it alone gets none of the notebook tools."""
         from reactor_mcp_server import parse_selection
 
         manager = ExtensionManager()
         manager.discover()
-        built = manager.host.build(parse_selection("only=notebooks"))
-        assert built.unknown == frozenset({"notebooks"})
+        built = manager.host.build(parse_selection("only=notebooks-loro"))
+        assert built.unknown == frozenset({"notebooks-loro"})
         assert not set(built.tool_names) & set(SCAFFOLD_TOOLS)
 
     def test_a_server_on_loro_does_not_offer_notebooks_yjs(self):

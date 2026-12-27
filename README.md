@@ -85,9 +85,9 @@ and sends what it writes as one update, instead of connecting for every call.
 
 - **Your Jupyter Server needs `jupyter-server-nbmodel` 0.3.0 or later**, which hosts the
   rooms. `jupyter-collaboration` is no longer needed.
-- **The toolset is renamed, and its name says how notebooks are opened.** There is no
-  `notebooks` toolset any more: the notebook tools are in `notebooks-loro` (the default)
-  or in `notebooks-yjs`. A client that asked for `notebooks` asks for `notebooks-loro`.
+- **The toolset keeps its name, `notebooks`, and opens shared notebooks in Loro.** A
+  client that asked for `notebooks` changes nothing. `notebooks-yjs` is the same tools
+  on Yjs: a server offers one of the two, the one it is set to.
 - **To stay on Yjs**, install the extra and pick `notebooks-yjs`:
   `pip install "jupyter-mcp-server[yjs]"`, then `--notebook-toolset notebooks-yjs`
   (or `JUPYTER_MCP_NOTEBOOK_TOOLSET=notebooks-yjs`). The Jupyter Server must run Yjs too

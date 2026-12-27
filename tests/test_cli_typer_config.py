@@ -457,7 +457,7 @@ def test_the_loro_default_needs_nothing_from_an_extra():
     A plain install once left JUPYTER_SERVER mode without what its notebook
     tools needed: insert_cell, overwrite_cell_source, execute_cell and
     insert_execute_code_cell failed with "file_id_manager not available in
-    serverapp" (see #259). The default is `notebooks-loro` now: the rooms of
+    serverapp" (see #259). The default is `notebooks` now: the rooms of
     jupyter-server-nbmodel, which name a notebook by its path when there is no
     file id service. Those rooms have to come with a plain install.
     """
@@ -514,6 +514,6 @@ async def test_the_loro_path_does_not_ask_for_a_file_id_manager(monkeypatch):
 
     monkeypatch.delenv("JUPYTER_MCP_NOTEBOOK_TOOLSET", raising=False)
     reset_config()
-    assert get_config().notebook_toolset == "notebooks-loro"
+    assert get_config().notebook_toolset == "notebooks"
     assert await get_notebook_model(serverapp, "nb.ipynb") is None
     assert asked == ["nb.ipynb"]

@@ -87,9 +87,9 @@ class JupyterMCPServerExtensionApp(ExtensionAppJinjaMixin, ExtensionApp):
         config=True,
         help=(
             "The toolset the notebook tools are offered in, which is also how the "
-            "notebooks of a remote document server are opened: 'notebooks-loro' or "
+            "notebooks of a remote document server are opened: 'notebooks' or "
             "'notebooks-yjs'. Empty (the default) follows JUPYTER_MCP_NOTEBOOK_TOOLSET, "
-            "'notebooks-loro' when it is not set. The notebooks of this Jupyter "
+            "'notebooks' when it is not set. The notebooks of this Jupyter "
             "Server itself are always opened in the backend jupyter-server-nbmodel runs."
         ),
     )
