@@ -18,7 +18,7 @@ for attr in dir(cfg_mod):
 
 fields = []
 for name, f in model.model_fields.items():
-    default = f.get_default()
+    default = f.get_default(call_default_factory=True)
     try:
         json.dumps(default)
     except TypeError:

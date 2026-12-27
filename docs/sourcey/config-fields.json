@@ -15,6 +15,12 @@
    "description": "Which backend holds the notebook documents: 'jupyter' or 'datalayer'"
   },
   {
+   "name": "notebook_toolset",
+   "type": "<class 'str'>",
+   "default": "notebooks-loro",
+   "description": "The toolset the notebook tools are offered in, which is also how the shared notebooks are opened: 'notebooks-loro' (default), the Loro rooms of jupyter-server-nbmodel on a Jupyter server and of spacer on Datalayer, or 'notebooks-yjs', the Yjs rooms of jupyter-collaboration. It must be the one the document server holds the notebook in."
+  },
+  {
    "name": "code_sandbox_url",
    "type": "<class 'str'>",
    "default": "http://localhost:8888",
@@ -149,7 +155,7 @@
   {
    "name": "execute_via_http",
    "type": "<class 'bool'>",
-   "default": "PydanticUndefined",
+   "default": false,
    "description": "In MCP_SERVER mode, run cell execution through the runtime's own HTTP /api/kernels/{id}/execute route instead of driving the kernel from this worker. The runtime then writes the outputs into the collaborative document server-side, so a run's outputs survive the loss of this worker. Only the default 'jupyter-server' variant has that route; other sandbox variants ignore the flag and keep the WebSocket path. Off by default; set JUPYTER_MCP_EXECUTE_VIA_HTTP."
   }
  ]

@@ -11,6 +11,7 @@ All runtime settings live on the `JupyterMCPConfig` pydantic model ([`jupyter_mc
 | --- | --- | --- | --- |
 | `transport` | str | `"stdio"` | The transport to use for the MCP server |
 | `document_provider` | str | `"jupyter"` | Which backend holds the notebook documents: 'jupyter' or 'datalayer' |
+| `notebook_toolset` | str | `"notebooks-loro"` | The toolset the notebook tools are offered in, which is also how the shared notebooks are opened: 'notebooks-loro' (default), the Loro rooms of jupyter-server-nbmodel on a Jupyter server and of spacer on Datalayer, or 'notebooks-yjs', the Yjs rooms of jupyter-collaboration. It must be the one the document server holds the notebook in. |
 | `code_sandbox_url` | str | `"http://localhost:8888"` | The code sandbox URL to use, or 'local' for direct serverapp access |
 | `start_new_code_sandbox` | bool | `false` | Start a new code sandbox or use an existing one |
 | `code_sandbox_id` | str \| None | `None` | The kernel ID to use |
@@ -33,7 +34,7 @@ All runtime settings live on the `JupyterMCPConfig` pydantic model ([`jupyter_mc
 | `reconnect_interval` | int | `0` | Seconds to wait before reconnecting a dropped WebSocket connection to the kernel. 0 disables auto-reconnect. |
 | `execution_timeout` | int | `120` | Default timeout in seconds for code execution. |
 | `max_execution_timeout` | int | `3600` | Maximum allowed timeout in seconds for code execution. |
-| `execute_via_http` | bool | `"PydanticUndefined"` | In MCP_SERVER mode, run cell execution through the runtime's own HTTP /api/kernels/{id}/execute route instead of driving the kernel from this worker. The runtime then writes the outputs into the collaborative document server-side, so a run's outputs survive the loss of this worker. Only the default 'jupyter-server' variant has that route; other sandbox variants ignore the flag and keep the WebSocket path. Off by default; set JUPYTER_MCP_EXECUTE_VIA_HTTP. |
+| `execute_via_http` | bool | `false` | In MCP_SERVER mode, run cell execution through the runtime's own HTTP /api/kernels/{id}/execute route instead of driving the kernel from this worker. The runtime then writes the outputs into the collaborative document server-side, so a run's outputs survive the loss of this worker. Only the default 'jupyter-server' variant has that route; other sandbox variants ignore the flag and keep the WebSocket path. Off by default; set JUPYTER_MCP_EXECUTE_VIA_HTTP. |
 
 ## Transports
 
