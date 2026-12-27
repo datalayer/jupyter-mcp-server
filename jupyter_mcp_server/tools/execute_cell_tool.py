@@ -603,11 +603,9 @@ class ExecuteCellTool(BaseTool):
                         f"Executing cell {cell_index} in streaming mode (timeout: {timeout_seconds}s, interval: {progress_interval}s)"
                     )
 
-                    # Streaming only adds a timeline; the cell's own outputs are
-                    # snapshotted at the end so the response keeps the same shape
-                    # as the non-streaming path (structured outputs first, in
-                    # kernel order), with these log lines appended after them.
-                    timeline: list[str] = []
+                    # Progress travels via the callback. Only failures should
+                    # accompany the final snapshot of the cell's outputs.
+                    diagnostics: list[str] = []
 
                     # Start execution in background, on the client that streams
                     # outputs into the notebook as they come (see
@@ -656,28 +654,21 @@ class ExecuteCellTool(BaseTool):
                         # when elapsed is still 0.0 on a coarse clock tick.
                         if elapsed >= timeout_seconds:
                             timed_out = True
-                            timeline.append(f"[TIMEOUT at {elapsed:.1f}s: Interrupting execution]")
+                            diagnostics.append(
+                                f"[TIMEOUT at {elapsed:.1f}s: Interrupting execution]"
+                            )
                             try:
                                 runner.interrupt()
-                                timeline.append("[Sent interrupt signal to kernel]")
-                            except Exception:
-                                pass
+                            except Exception as e:
+                                logger.debug("Could not interrupt the kernel: %s", e)
                             # Do not cancel execution_task: see settle_timed_out_execution.
                             break
 
-                        # Record when new outputs appear. Only the arrival is
-                        # logged: copying the payload here would duplicate it,
-                        # and re-formatting it as a string would drop images.
+                        # Keep partial outputs available to readers of the task.
                         try:
                             current_outputs = notebook[cell_index].get("outputs", [])
                             if len(current_outputs) > last_output_count:
-                                new_count = len(current_outputs) - last_output_count
                                 last_output_count = len(current_outputs)
-                                timeline.append(
-                                    f"[{elapsed:.1f}s] {new_count} new output(s), "
-                                    f"{last_output_count} total"
-                                )
-                                # Into the task, where a reader can see them.
                                 # A cell cancelled at minute nine of ten has
                                 # no result and may have printed five hundred
                                 # lines.
@@ -693,7 +684,7 @@ class ExecuteCellTool(BaseTool):
                                     )
 
                         except Exception as e:
-                            timeline.append(f"[{elapsed:.1f}s] Error checking outputs: {e}")
+                            logger.debug("Could not check interim cell outputs: %s", e)
 
                         # Progress update (tool log + MCP keepalive). Use wall-clock
                         # gating so we emit once per interval, not on every poll
@@ -704,9 +695,6 @@ class ExecuteCellTool(BaseTool):
                             and (elapsed - last_progress_emit) >= progress_interval
                         ):
                             last_progress_emit = elapsed
-                            timeline.append(
-                                f"[PROGRESS: {elapsed:.1f}s elapsed, {last_output_count} outputs so far]"
-                            )
                             await emit_execution_progress(
                                 progress_callback,
                                 elapsed=elapsed,
@@ -728,11 +716,8 @@ class ExecuteCellTool(BaseTool):
                     else:
                         try:
                             ensure_execution_completed(await execution_task)
-                            timeline.append(
-                                f"[COMPLETED in {time.perf_counter() - start_time:.1f}s]"
-                            )
                         except Exception as e:
-                            timeline.append(f"[ERROR: {e}]")
+                            diagnostics.append(f"[ERROR: {e}]")
 
                     # Same extraction as the non-streaming path, so streaming
                     # does not change the outputs a client receives.
@@ -740,9 +725,9 @@ class ExecuteCellTool(BaseTool):
                         outputs = safe_extract_outputs(notebook[cell_index].get("outputs", []))
                     except Exception as e:
                         outputs = []
-                        timeline.append(f"[ERROR reading outputs: {e}]")
+                        diagnostics.append(f"[ERROR reading outputs: {e}]")
 
-                    result = (outputs + timeline) or ["[No output generated]"]
+                    result = outputs + diagnostics
                     await hooks.fire(
                         HookEvent.AFTER_EXECUTE,
                         code=cell_source,
