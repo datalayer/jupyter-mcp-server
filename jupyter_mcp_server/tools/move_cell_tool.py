@@ -10,12 +10,13 @@ from typing import Any
 import nbformat
 from jupyter_server_client import JupyterServerClient
 
-from jupyter_mcp_server.models import Notebook
+from jupyter_mcp_server.models import Notebook, NotebookWindow
 from jupyter_mcp_server.notebook_manager import NotebookManager
 from jupyter_mcp_server.tools._base import BaseTool, ServerMode
 from jupyter_mcp_server.utils import (
     clean_notebook_outputs,
     get_notebook_model,
+    notebook_transaction,
     resolve_notebook_connection,
     resolve_notebook_path,
 )
@@ -149,18 +150,21 @@ class MoveCellTool(BaseTool):
             self._validate_move(source_index, target_index, len(notebook))
 
             if source_index == target_index:
-                cell_source = notebook.get_cell_source(source_index)
-                nb_dict = notebook.as_dict()
-                cell_type = nb_dict["cells"][source_index].get("cell_type", "code")
-                return Notebook(**nb_dict), {"cell_type": cell_type, "source": cell_source}
-
-            deleted = dict(notebook.delete_cell(source_index))
-            cell_type = deleted.get("cell_type", "code")
-            cell_source = deleted.get("source", "")
+                cell = notebook[source_index]
+                cell_type = cell.get("cell_type", "code")
+                cell_source = cell.get("source", "")
+            else:
+                # The removal and the insertion reach the room as one update.
+                with notebook_transaction(notebook):
+                    deleted = dict(notebook.delete_cell(source_index))
+                    notebook.insert(target_index, deleted)
+                cell_type = deleted.get("cell_type", "code")
+                cell_source = deleted.get("source", "")
             if isinstance(cell_source, list):
                 cell_source = "".join(cell_source)
-            notebook.insert(target_index, deleted)
-            return Notebook(**notebook.as_dict()), {"cell_type": cell_type, "source": cell_source}
+            # Only the cells shown around the target are read.
+            listing = NotebookWindow.read(notebook, max(0, target_index - 3), 7)
+            return listing, {"cell_type": cell_type, "source": cell_source}
 
     async def execute(
         self,

@@ -54,10 +54,10 @@ the same document and kernel APIs.
 
 ### Environment setup
 
-Make sure you have the following packages installed in your environment. The collaboration package is needed as the modifications made on the notebook can be seen thanks to [Jupyter Real Time Collaboration](https://jupyterlab.readthedocs.io/en/stable/user/rtc.html).
+Make sure you have the following packages installed in your environment. `jupyter-server-nbmodel` keeps each open notebook in a shared room on the Jupyter Server, which is how a change made through the MCP server shows in JupyterLab as it is made. Running Yjs with `jupyter-collaboration` instead is described in [Notebook toolset](/operations/configuration#notebook-toolset).
 
 ```bash
-pip install jupyterlab jupyter-collaboration jupyter-mcp-tools ipykernel
+pip install jupyterlab "jupyter-server-nbmodel>=0.3.0" jupyter-mcp-tools ipykernel
 ```
 
 :::tip

@@ -27,6 +27,8 @@ from jupyter_mcp_server.utils import (
     execute_via_execution_stack_http,
     get_current_notebook_context,
     get_jupyter_ydoc,
+    loro_room,
+    loro_room_notebook,
     resolve_notebook_connection,
     resolve_notebook_path,
     safe_extract_outputs,
@@ -315,30 +317,54 @@ class ExecuteCellTool(BaseTool):
                 f"Executing cell {cell_index} in JUPYTER_SERVER mode (timeout: {timeout_seconds}s)"
             )
 
-            # Get file_id from file_id_manager
-            file_id_manager = serverapp.web_app.settings.get("file_id_manager")
-            if file_id_manager is None:
-                raise RuntimeError("file_id_manager not available in serverapp")
+            # The shared notebook, when it is open: the Loro room this server
+            # hosts, or the Yjs document of jupyter-collaboration. What is
+            # read of it is the cell to run, never the notebook.
+            shared: tuple | None = None
+            if serverapp.web_app.settings.get("nbmodel_loro_service") is not None:
+                file_id = notebook_path
+                room = loro_room(serverapp, notebook_path)
+                if room is not None:
+                    room_notebook = loro_room_notebook(serverapp, notebook_path)
+                    num_cells = len(room_notebook)
+                    if 0 <= cell_index < num_cells:
+                        cell = room_notebook[cell_index]
+                        shared = (num_cells, cell.get("id"), cell.get("source"), room.id)
+                    else:
+                        shared = (num_cells, None, None, room.id)
+            else:
+                # Get file_id from file_id_manager
+                file_id_manager = serverapp.web_app.settings.get("file_id_manager")
+                if file_id_manager is None:
+                    raise RuntimeError("file_id_manager not available in serverapp")
 
-            file_id = file_id_manager.get_id(notebook_path)
-            if file_id is None:
-                file_id = file_id_manager.index(notebook_path)
+                file_id = file_id_manager.get_id(notebook_path)
+                if file_id is None:
+                    file_id = file_id_manager.index(notebook_path)
 
-            # Try to get YDoc if notebook is open
-            ydoc = await get_jupyter_ydoc(serverapp, file_id)
+                # Try to get YDoc if notebook is open
+                ydoc = await get_jupyter_ydoc(serverapp, file_id)
+                if ydoc:
+                    num_cells = len(ydoc.ycells)
+                    if cell_index < num_cells:
+                        shared = (
+                            num_cells,
+                            ydoc.ycells[cell_index].get("id"),
+                            ydoc.ycells[cell_index].get("source"),
+                            f"json:notebook:{file_id}",
+                        )
+                    else:
+                        shared = (num_cells, None, None, f"json:notebook:{file_id}")
 
-            if ydoc:
-                # Notebook is open - use YDoc and RTC
+            if shared is not None:
+                # Notebook is open - use the shared document and RTC
                 logger.info(f"Notebook {file_id} is open, using RTC mode")
 
-                num_cells = len(ydoc.ycells)
-                if cell_index >= num_cells:
+                num_cells, cell_id, cell_source, document_id = shared
+                if cell_index >= num_cells or cell_id is None:
                     raise ValueError(
                         f"Cell index {cell_index} out of range (notebook has {num_cells} cells)"
                     )
-
-                cell_id = ydoc.ycells[cell_index].get("id")
-                cell_source = ydoc.ycells[cell_index].get("source")
 
                 if isinstance(cell_source, str):
                     code_to_execute = cell_source
@@ -348,7 +374,6 @@ class ExecuteCellTool(BaseTool):
                 if not code_to_execute or not code_to_execute.strip():
                     return []
 
-                document_id = f"json:notebook:{file_id}"
 
                 # Execute with RTC metadata - outputs will sync automatically
                 try:
@@ -523,13 +548,19 @@ class ExecuteCellTool(BaseTool):
                     # notebook *path* is never parsed for it (that would make a
                     # bogus `json:notebook:<path>` room and write outputs
                     # nowhere).
-                    ws_url = getattr(notebook, "ws_url", None) or getattr(notebook, "_ws_url", None)
-                    http_document_id = document_id_from_ws_url(ws_url)
+                    # A Loro room says its id itself, and that id is the
+                    # document id the runtime resolves.
+                    http_document_id = getattr(notebook, "room_id", None)
+                    if not http_document_id:
+                        ws_url = getattr(notebook, "ws_url", None) or getattr(
+                            notebook, "_ws_url", None
+                        )
+                        http_document_id = document_id_from_ws_url(ws_url)
                     if not http_document_id or not http_cell_id:
                         raise ValueError(
                             "execute_via_http is on, but the runtime /execute route cannot be "
                             f"used for cell {cell_index}: "
-                            f"{'the notebook document id did not resolve from its WebSocket URL (missing or malformed)' if not http_document_id else 'the cell has no id'}. "
+                            f"{'the notebook document id did not resolve from its room (missing or malformed)' if not http_document_id else 'the cell has no id'}. "
                             "The runtime writes outputs into the document server-side and needs "
                             "both ids to do so; there is no WebSocket fallback by design, so this "
                             "is raised rather than run without the server-side output durability "

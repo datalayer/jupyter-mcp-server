@@ -43,6 +43,40 @@ Where the notebook documents live. Execution is a separate choice, made with
 | **jupyter** (default) | Standard JupyterLab/Hub | `--document-provider jupyter` |
 | **datalayer** | Enterprise hosting | `--document-provider datalayer` |
 
+### Notebook toolset
+
+The notebook tools are offered in one of two toolsets, and the name says how
+the shared notebook is held on the document backend. The MCP server opens a
+notebook in the same room as the people working on it, so it must use the
+backend their side runs.
+
+| Notebook toolset | Rooms | Configuration |
+|----------|-------------|---------------|
+| **notebooks-loro** (default) | Loro: `jupyter-server-nbmodel` 0.3.0 or later on a Jupyter Server; spacer on Datalayer | `--notebook-toolset notebooks-loro` |
+| **notebooks-yjs** | Yjs: `jupyter-collaboration` on a Jupyter Server | `pip install "jupyter-mcp-server[yjs]"`, `--notebook-toolset notebooks-yjs` |
+
+There is no `notebooks` toolset and no other value: the server refuses to start
+with anything but these two names. A server offers the one it is set to, so on
+a host that serves toolsets by URL, `/mcp?only=notebooks-loro` is the notebook
+tools of a server on Loro, and `notebooks-yjs` those of a server on Yjs.
+
+With `notebooks-loro` the server joins a notebook's room when the notebook is first used
+and keeps it until `unuse_notebook` or shutdown. A tool call reads the notebook
+from memory and sends what it writes as one update.
+
+With `notebooks-yjs` the Jupyter Server must run Yjs too: install `jupyter-collaboration`
+and start it with `--Extension.collaboration_backend=yjs`.
+
+Run as a Jupyter Server extension, the MCP server opens the notebooks of that
+Jupyter Server in whichever backend it runs. Set the extension's
+`notebook_toolset` to the matching name (`--JupyterMCPServerExtensionApp.notebook_toolset=notebooks-yjs`
+on a Jupyter Server that runs Yjs). A toolset named for the other backend is
+refused on the first tool call, with a message saying what to set.
+
+One backend holds a notebook at a time. A notebook open on the other backend
+refuses the connection with close code `4009`, and the tool call fails with
+"open elsewhere". See [Troubleshooting](/troubleshoot#notebook-is-open-elsewhere-close-code-4009).
+
 ## Environment Variables
 
 The server supports both simplified and advanced configuration approaches:
@@ -93,6 +127,7 @@ For deployments requiring granular control over document storage and code sandbo
 |----------|-------------|---------|---------|
 | `START_NEW_CODE_SANDBOX` | Create new code sandbox vs use existing | `true` / `false` | `false` |
 | `DOCUMENT_PROVIDER` | Which backend holds the notebook documents | `jupyter` / `datalayer` | `jupyter` |
+| `JUPYTER_MCP_NOTEBOOK_TOOLSET` | The toolset the notebook tools are in, which is how the shared notebooks are held: Loro rooms, or the Yjs rooms of `jupyter-collaboration` | `notebooks-loro` / `notebooks-yjs` | `notebooks-loro` |
 | `TRANSPORT` | Transport method for MCP | `stdio` / `streamable-http` | `stdio` |
 | `PORT` | Port for streamable HTTP transport | `4040` | `4040` |
 | `RECONNECT_INTERVAL` | Seconds before retrying a dropped kernel WebSocket connection. `0` disables auto-reconnect. | `5` | `0` |
@@ -294,6 +329,8 @@ Options:
   --transport [stdio|streamable-http]  Transport type (default: stdio)
   --document-provider [jupyter|datalayer]
                                       Document backend holding the notebooks (default: jupyter)
+  --notebook-toolset [notebooks-loro|notebooks-yjs]
+                                      The notebook toolset, which is how the shared notebooks are held (default: notebooks-loro)
   --jupyterlab BOOLEAN               Enable JupyterLab mode (default: true)
   --code-sandbox-url TEXT                  Runtime URL for kernel operations (default: None)
   --code-sandbox-token TEXT                Runtime authentication token (default: None)

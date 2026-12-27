@@ -785,6 +785,7 @@ async def stop(request: Request):
             watchers.stop_all()
         except Exception:  # noqa: BLE001
             pass
+        await notebook_manager.close_rooms()
         return JSONResponse({"success": True})
     except Exception as e:
         logger.error(f"Error stopping notebook: {e}")

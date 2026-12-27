@@ -13,7 +13,6 @@ from pathlib import Path
 from typing import Any, cast
 
 from code_sandboxes import CodeSandboxClient
-from jupyter_nbmodel_client import NotebookModel
 from mcp.types import ImageContent
 
 # The capability name is declared once, where the registry declares it: two
@@ -171,6 +170,17 @@ def resolve_notebook_path(notebook_manager=None, notebook_name: str | None = Non
     return notebook_manager.get_notebook_path(notebook_name), notebook_manager.get_code_sandbox_id(
         notebook_name
     )
+
+
+def notebook_transaction(notebook):
+    """Group the writes of a tool call into one change of the shared notebook.
+
+    A Loro room sends what the block wrote as one update, and nothing when
+    the block raises. A Yjs notebook has no such grouping: each write is its
+    own transaction. The block does not await.
+    """
+    transaction = getattr(notebook, "transaction", None)
+    return transaction() if callable(transaction) else contextlib.nullcontext()
 
 
 def resolve_notebook_connection(notebook_manager, notebook_name: str | None = None):
@@ -362,6 +372,7 @@ def do_start(
     sandbox_gpu: str | None = None,
     code_sandbox_password: str | None = None,
     document_password: str | None = None,
+    notebook_toolset: str = "notebooks-loro",
 ):
     """Shared startup routine used by Typer CLI surfaces."""
 
@@ -397,12 +408,13 @@ def do_start(
     logger.info(
         f"Start command received - code_sandbox_url: {code_sandbox_url!r}, "
         f"document_url: {document_url!r}, document_provider: {document_provider}, "
-        f"transport: {transport}"
+        f"notebook_toolset: {notebook_toolset}, transport: {transport}"
     )
 
     config = set_config(
         transport=transport,
         document_provider=document_provider,
+        notebook_toolset=notebook_toolset,
         code_sandbox_url=code_sandbox_url,
         start_new_code_sandbox=start_new_code_sandbox,
         code_sandbox_id=code_sandbox_id,
@@ -1174,8 +1186,7 @@ async def execute_cell_with_forced_sync(
 
         # Check for new outputs and try to trigger sync
         try:
-            ydoc = notebook._doc
-            current_outputs = ydoc._ycells[cell_index].get("outputs", [])
+            current_outputs = _live_outputs(notebook, cell_index)
 
             if len(current_outputs) > last_output_count:
                 last_output_count = len(current_outputs)
@@ -1192,21 +1203,6 @@ async def execute_cell_with_forced_sync(
                     await record_output(safe_extract_outputs(current_outputs))
                 except Exception as error:  # noqa: BLE001 - never in the way
                     logger.debug("Progress could not be recorded: %s", error)
-
-                # Try different sync methods
-                try:
-                    # Method 1: Force Y-doc update
-                    if hasattr(ydoc, "observe") and hasattr(ydoc, "unobserve"):
-                        # Trigger observers by making a tiny change
-                        pass
-
-                    # Method 2: Force websocket message
-                    if hasattr(notebook, "_websocket") and notebook._websocket:
-                        # The websocket should automatically sync on changes
-                        pass
-
-                except Exception as sync_error:
-                    logger.debug(f"Sync method failed: {sync_error}")
 
         except Exception as e:
             logger.debug(f"Output check failed: {e}")
@@ -1236,6 +1232,18 @@ async def execute_cell_with_forced_sync(
         pass
 
     return None
+
+
+def _live_outputs(notebook, cell_index: int):
+    """The outputs a running cell has so far, read from the shared notebook.
+
+    One cell is read, never the notebook. A Yjs notebook hands out the live
+    list of the cell; a Loro one a copy of it.
+    """
+    ydoc = getattr(notebook, "_doc", None)
+    if ydoc is not None and hasattr(ydoc, "_ycells"):
+        return ydoc._ycells[cell_index].get("outputs", [])
+    return notebook[cell_index].get("outputs", [])
 
 
 def is_code_sandbox_busy(kernel):
@@ -1556,7 +1564,9 @@ async def execute_via_execution_stack(
             raise RuntimeError("jupyter_server_nbmodel extension not found. Please install it.")
 
         nbmodel_ext = next(iter(nbmodel_extensions))
-        execution_stack = nbmodel_ext._Extension__execution_stack
+        # jupyter-server-nbmodel 0.3.0 (the one with the Loro rooms, which this
+        # server requires) holds it under this name.
+        execution_stack = nbmodel_ext._execution_stack
 
         # Build metadata for RTC integration if available
         metadata = {}
@@ -2318,10 +2328,68 @@ async def get_jupyter_ydoc(serverapp: Any, file_id: str):
     return None
 
 
+def loro_room(serverapp: Any, notebook_path: str):
+    """The live Loro room of a notebook of this Jupyter Server, None when the
+    notebook has none (nobody has it open) or the server does not run Loro.
+
+    jupyter-server-nbmodel hosts the rooms in this process. Nothing is
+    loaded here: a notebook nobody has open is edited in its file, which its
+    room reads when it is next opened.
+    """
+    service = serverapp.web_app.settings.get("nbmodel_loro_service")
+    if service is None:
+        return None
+    path = str(notebook_path)
+    if os.path.isabs(path):
+        path = os.path.relpath(path, serverapp.root_dir)
+    room_id = service.find_room_id(path.replace(os.sep, "/"))
+    room = service.server.get_room("notebook", room_id) if room_id else None
+    if room is None or room.closed:
+        return None
+    return room
+
+
+def loro_room_notebook(serverapp: Any, notebook_path: str):
+    """The notebook of a live Loro room of this Jupyter Server.
+
+    The room's own document is edited: every commit goes to who is connected.
+
+    Returns:
+        A `LoroNotebookModel`, or None when the notebook has no live room.
+    """
+    from jupyter_nbmodel_client import LoroNotebookModel  # noqa: PLC0415
+
+    room = loro_room(serverapp, notebook_path)
+    return LoroNotebookModel(room.doc) if room is not None else None
+
+
 async def get_notebook_model(serverapp: Any, notebook_path: str):
-    """Get the NotebookModel instance if it's currently open in a collaborative session."""
+    """Get the NotebookModel instance if it's currently open in a collaborative session.
+
+    The backend is the one this Jupyter Server runs: the Loro rooms of
+    jupyter-server-nbmodel when it hosts them, the Yjs rooms of
+    jupyter-collaboration otherwise.
+    """
+    settings = serverapp.web_app.settings
+    # The toolset these tools are offered in says how notebooks are opened, so
+    # it has to be true of this Jupyter Server: refused here, with the setting
+    # to change, rather than served under a name that says the other backend.
+    held = settings.get("nbmodel_collaboration_backend")
+    if isinstance(held, str):
+        from jupyter_mcp_server.config import BACKEND_OF_TOOLSET, get_config  # noqa: PLC0415
+
+        offered = get_config().notebook_toolset
+        if BACKEND_OF_TOOLSET[offered] != held:
+            raise RuntimeError(
+                f"This Jupyter Server holds its notebooks in {held} rooms and the notebook "
+                f"tools are offered as the {offered} toolset. Set the extension's "
+                f"notebook_toolset (or JUPYTER_MCP_NOTEBOOK_TOOLSET) to notebooks-{held}."
+            )
+    if settings.get("nbmodel_loro_service") is not None:
+        return loro_room_notebook(serverapp, notebook_path)
+
     # Get file_id from file_id_manager
-    file_id_manager = serverapp.web_app.settings.get("file_id_manager")
+    file_id_manager = settings.get("file_id_manager")
     if file_id_manager is None:
         raise RuntimeError("file_id_manager not available in serverapp")
 
@@ -2329,7 +2397,9 @@ async def get_notebook_model(serverapp: Any, notebook_path: str):
     ydoc = await get_jupyter_ydoc(serverapp, file_id)
     if ydoc is None:
         return None
-    nb = NotebookModel()
+    from jupyter_nbmodel_client import YNotebookModel  # noqa: PLC0415
+
+    nb = YNotebookModel()
     nb._doc = ydoc
     return nb
 

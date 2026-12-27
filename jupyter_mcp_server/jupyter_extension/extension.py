@@ -82,6 +82,18 @@ class JupyterMCPServerExtensionApp(ExtensionAppJinjaMixin, ExtensionApp):
         help="Which backend holds the notebook documents: 'jupyter' or 'datalayer'",
     )
 
+    notebook_toolset = Unicode(
+        "",
+        config=True,
+        help=(
+            "The toolset the notebook tools are offered in, which is also how the "
+            "notebooks of a remote document server are opened: 'notebooks-loro' or "
+            "'notebooks-yjs'. Empty (the default) follows JUPYTER_MCP_NOTEBOOK_TOOLSET, "
+            "'notebooks-loro' when it is not set. The notebooks of this Jupyter "
+            "Server itself are always opened in the backend jupyter-server-nbmodel runs."
+        ),
+    )
+
     jupyterlab = Bool(True, config=True, help="Enable JupyterLab mode (defaults to True)")
 
     open_notebook_in_ui = Bool(
@@ -146,7 +158,7 @@ class JupyterMCPServerExtensionApp(ExtensionAppJinjaMixin, ExtensionApp):
         )
 
         # Update global MCP configuration
-        from jupyter_mcp_server.config import get_config
+        from jupyter_mcp_server.config import get_config, known_notebook_toolset
 
         config = get_config()
         config.document_url = self.document_url
@@ -157,6 +169,8 @@ class JupyterMCPServerExtensionApp(ExtensionAppJinjaMixin, ExtensionApp):
         config.start_new_code_sandbox = self.start_new_code_sandbox
         config.code_sandbox_id = self.code_sandbox_id if self.code_sandbox_id else None
         config.document_provider = self.document_provider
+        if self.notebook_toolset:
+            config.notebook_toolset = known_notebook_toolset(self.notebook_toolset)
         config.jupyterlab = self.jupyterlab
         config.open_notebook_in_ui = self.open_notebook_in_ui
         config.allowed_jupyter_mcp_tools = self.allowed_jupyter_mcp_tools

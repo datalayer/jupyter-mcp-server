@@ -228,24 +228,18 @@ class TestANotebookBindingDoesNotCarryACredential:
 
         presented = {}
 
-        def fake_ws_url(server_url, token, path, provider=None, headers=None):
+        def fake_ws_url(server_url, token, path, provider=None, headers=None, backend=None):
             presented["token"] = token
-            return "ws://example.test/nb"
+            return "ws://example.test/notebook/nb"
 
-        class _FakeNbModelClient:
-            synced = True
-
-            def __init__(self, ws_url, additional_headers=None):
-                pass
-
-            async def __aenter__(self):
-                return self
-
-            async def __aexit__(self, *exc):
-                return False
+        async def ready(self, door=None):
+            # The door is where the credential is presented: the room itself
+            # is not joined here.
+            await (door or self._door)()
+            return self
 
         monkeypatch.setattr(nm, "get_notebook_websocket_url", fake_ws_url)
-        monkeypatch.setattr(nm, "NbModelClient", _FakeNbModelClient)
+        monkeypatch.setattr(nm.NotebookRoom, "ready", ready)
 
         async def run():
             async with manager.get_notebook_connection(name):

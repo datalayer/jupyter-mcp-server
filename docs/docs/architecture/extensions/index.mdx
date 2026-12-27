@@ -59,7 +59,7 @@ Two things are served, and they are the same tools either way:
   extension's tools on it;
 - **a server built per toolset selection** — what a host serving toolsets by
   URL uses. The [Datalayer gateway](https://datalayer.ai) does this, so
-  `/mcp?only=notebooks` is the notebook tools and nothing else.
+  `/mcp?only=notebooks-loro` is the notebook tools and nothing else.
 
 ## Writing one
 
@@ -228,7 +228,8 @@ SCAFFOLD_TOOLS: tuple[str, ...] = tuple(mcp._tool_manager._tools)
 # jupyter_mcp_server/core_tools.py
 class CoreToolsExtension(McpExtension):
     def toolsets(self):
-        return (Toolset(name=CORE_TOOLSET, description="Read, edit and run notebooks…"),)
+        # "notebooks-loro", or "notebooks-yjs" on a server set to Yjs
+        return (Toolset(name=core_toolset(), description="Read, edit and run notebooks…"),)
 
     def tools(self):
         # lifted once, from SCAFFOLD_TOOLS, as ToolSpec values
@@ -259,8 +260,10 @@ def tool_extensions(self):
 
 **A host can build a server that has them.** A server built from contributions
 alone would carry every extension's tools and none of the notebook ones — the
-notebook tools missing from the notebook server. `/mcp?only=notebooks` is
-those eighteen and nothing else.
+notebook tools missing from the notebook server. `/mcp?only=notebooks-loro` is
+those eighteen and nothing else. The toolset is named for how the shared
+notebooks are opened: `notebooks-loro`, or `notebooks-yjs` on a server started
+with `--notebook-toolset notebooks-yjs`. There is no bare `notebooks`.
 
 ### A built server is not only its tools
 

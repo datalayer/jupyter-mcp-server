@@ -25,6 +25,14 @@ class DocumentProvider(str, Enum):
     datalayer = "datalayer"
 
 
+class NotebookToolset(str, Enum):
+    """The toolset the notebook tools are offered in: the name is the choice
+    of how the shared notebooks are opened."""
+
+    loro = "notebooks-loro"
+    yjs = "notebooks-yjs"
+
+
 def _update_extension_server_context(config) -> None:
     try:
         from jupyter_mcp_server.jupyter_extension.context import get_server_context

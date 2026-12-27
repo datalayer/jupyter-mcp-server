@@ -10,7 +10,7 @@ from typing import Any, Literal
 import nbformat
 from jupyter_server_client import JupyterServerClient
 
-from jupyter_mcp_server.models import Notebook
+from jupyter_mcp_server.models import Notebook, NotebookWindow
 from jupyter_mcp_server.notebook_manager import NotebookManager
 from jupyter_mcp_server.tools._base import BaseTool, ServerMode
 from jupyter_mcp_server.utils import (
@@ -191,7 +191,20 @@ class InsertCellTool(BaseTool):
             # The remote notebook should have: insert_cell(index, source, cell_type)
             notebook.insert_cell(actual_index, cell_source, cell_type)
 
-            return Notebook(**notebook.as_dict()), actual_index, len(notebook)
+            # Only the cells shown around the insertion are read.
+            total = len(notebook)
+            return (
+                NotebookWindow.read(notebook, self._listing_start(actual_index, total), 10),
+                actual_index,
+                total,
+            )
+
+    @staticmethod
+    def _listing_start(actual_index: int, total_cells: int) -> int:
+        """Where the listing shown after an insertion starts."""
+        if total_cells - actual_index < 5:
+            return max(0, total_cells - 10)
+        return max(0, actual_index - 5)
 
     async def execute(
         self,
@@ -284,10 +297,7 @@ class InsertCellTool(BaseTool):
         info_list = [f"Cell inserted successfully at index {actual_index} ({cell_type})!"]
         info_list.append(f"Notebook now has {new_total_cells} cells, showing surrounding cells:")
         # Show context near the insertion
-        if new_total_cells - actual_index < 5:
-            start_index = max(0, new_total_cells - 10)
-        else:
-            start_index = max(0, actual_index - 5)
+        start_index = self._listing_start(actual_index, new_total_cells)
         info_list.append(
             notebook.format_output(response_format="brief", start_index=start_index, limit=10)
         )

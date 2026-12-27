@@ -32,10 +32,10 @@ from jupyter_mcp_server.tools.read_cell_tool import ReadCellTool
 
 def _notebook_model(cell_sources):
     """Build a NotebookModel-backed fake notebook with one code cell per source."""
-    from jupyter_nbmodel_client import NotebookModel
+    from jupyter_nbmodel_client import YNotebookModel
     from jupyter_ydoc import YNotebook
 
-    nb = NotebookModel()
+    nb = YNotebookModel()
     nb._doc = YNotebook()
     nb._doc.set({
         "cells": [

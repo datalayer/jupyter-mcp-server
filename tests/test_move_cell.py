@@ -128,10 +128,10 @@ class TestMoveCellPreservesPayload:
     @staticmethod
     def _notebook_model():
         """A three-cell notebook whose middle cell has been executed."""
-        from jupyter_nbmodel_client import NotebookModel
+        from jupyter_nbmodel_client import YNotebookModel
         from jupyter_ydoc import YNotebook
 
-        nb = NotebookModel()
+        nb = YNotebookModel()
         nb._doc = YNotebook()
         nb._doc.set(
             {

@@ -19,20 +19,31 @@ generic name is used so the non-Jupyter cases are not mislabelled.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 import asyncio
+import functools
 import hashlib
 import logging
+import os
 import re
+from contextlib import AbstractContextManager
 from types import TracebackType
-from typing import Any, Dict, Optional, TYPE_CHECKING, Union
-from urllib.parse import urlencode
+from typing import Any, Dict, Optional, TYPE_CHECKING
+from urllib.parse import urlencode, urlsplit, urlunsplit
 
 import requests
 
-from jupyter_nbmodel_client import NbModelClient, get_notebook_websocket_url
+from jupyter_nbmodel_client import (
+    LoroNotebookModel,
+    NotebookModel,
+    get_notebook_client,
+    get_notebook_websocket_url,
+)
+from loro_sync.client import RoomClient, RoomError, RoomRefused
+from loro_sync.protocol import CLOSE_OPEN_ELSEWHERE, KIND_NOTEBOOK, parse_room_path
 
-from .config import caller_token, get_config
+from .__version__ import __version__
+from .config import NOTEBOOKS_LORO, NOTEBOOKS_YJS, caller_token, get_config
 
 if TYPE_CHECKING:
     from code_sandboxes import CodeSandboxClient
@@ -45,6 +56,324 @@ logger = logging.getLogger(__name__)
 # bound of its own, so a hang there was blocking every tool call that opened this
 # connection forever with no response ever reaching the MCP client (#160).
 DISCONNECT_TIMEOUT = 20
+
+#: Seconds a notebook room is given to sync, when it is opened and when a tool
+#: call finds it reconnecting. A room that is open elsewhere is reported at
+#: once, without waiting for it.
+ROOM_TIMEOUT = float(os.environ.get("REQUEST_TIMEOUT", 10))
+
+#: Seconds a tool call waits for its writes to reach the room's socket.
+FLUSH_TIMEOUT = 5.0
+
+#: How often a room that is not synced yet is looked at for a refusal.
+_REFUSAL_POLL = 0.05
+
+
+class NotebookOpenElsewhere(RuntimeError):
+    """The notebook is open in the other collaboration backend.
+
+    One backend holds a notebook at a time. While somebody has it open in the
+    other one, its room refuses this server with close code 4009.
+    """
+
+    def __init__(self, path: str, reason: str = ""):
+        super().__init__(
+            f"Notebook {path} is open elsewhere: its Loro room refused this server with "
+            f"close code {CLOSE_OPEN_ELSEWHERE}"
+            + (f" ({reason})" if reason else "")
+            + ". It is open in a Yjs room on its server. Close it there, or serve the "
+            f"notebook tools as the {NOTEBOOKS_YJS} toolset "
+            f"(--notebook-toolset {NOTEBOOKS_YJS}) if its server runs Yjs."
+        )
+        self.path = path
+        self.code = CLOSE_OPEN_ELSEWHERE
+        self.reason = reason
+
+
+class NotebookRoomRefused(RuntimeError):
+    """The notebook's room refused this server for good (no token, a token
+    that is not accepted, not a notebook)."""
+
+    def __init__(self, path: str, error: BaseException):
+        super().__init__(f"Notebook {path} cannot be opened: {error}")
+        self.path = path
+        self.code = getattr(error, "code", None)
+
+
+def _room_address(websocket_url: str) -> tuple[str, str, str | None]:
+    """The rooms' base URL, the room id and the token of a notebook room URL
+    (``<base>/notebook/<id>?token=<token>``)."""
+    kind, room_id, token = parse_room_path(websocket_url)
+    if kind != KIND_NOTEBOOK:
+        raise ValueError(f"Not a notebook room: a {kind!r} room")
+    parts = urlsplit(websocket_url)
+    base_path = parts.path.rstrip("/").rsplit("/", 2)[0]
+    return urlunsplit((parts.scheme, parts.netloc, base_path, "", "")), room_id, token
+
+
+#: What a room is opened with: its websocket URL (from the door of its
+#: server) and the headers of the handshake.
+RoomDoor = Callable[[], Awaitable[tuple[str, Optional[Dict[str, str]]]]]
+
+#: The closings of rooms that were let go from a synchronous call.
+_CLOSING: set[Any] = set()
+
+
+class NotebookRoom(LoroNotebookModel):
+    """A notebook held in a Loro room this server stays connected to.
+
+    The room is joined once and kept: a tool call reads the notebook from
+    memory and writes it as one update, with no round trip of its own. The
+    connection reconnects by itself; one that was refused for good is opened
+    again through the door at the next call, into the same document, so what
+    observes the notebook keeps observing it.
+
+    Args:
+        path: how the notebook is named in errors and logs.
+        door: asked for the room's websocket URL and handshake headers, when
+            the room is opened and each time it has to be opened again. A
+            room made without one is given the door of each call (`ready`):
+            nothing of a caller's credential is then kept between two calls
+            but the connection itself.
+        renew: whether the door is asked again, by the connection itself,
+            when the room says the token expired. Needs a door of its own.
+        timeout: seconds the room is given to sync.
+    """
+
+    def __init__(
+        self,
+        path: str,
+        door: RoomDoor | None = None,
+        *,
+        renew: bool = False,
+        timeout: float | None = None,
+    ) -> None:
+        super().__init__()
+        self.path = path
+        self._door = door
+        self._renew = renew and door is not None
+        self._timeout = ROOM_TIMEOUT if timeout is None else timeout
+        self._client: RoomClient | None = None
+        self._gate: asyncio.Lock | None = None
+        self.loop: asyncio.AbstractEventLoop | None = None
+        #: How many times the room was opened through its door.
+        self.opened = 0
+
+    # -- what the room says of itself
+
+    @property
+    def room_id(self) -> str | None:
+        """The id of the room: the `document_id` of an execution request."""
+        return self._client.room_id if self._client is not None else None
+
+    @property
+    def synced(self) -> bool:
+        return self._client is not None and self._client.synced
+
+    @property
+    def read_only(self) -> bool:
+        """Whether the room only lets this server view the notebook."""
+        return self._client is not None and self._client.read_only
+
+    @property
+    def last_close(self) -> tuple[int, str] | None:
+        """The close code and reason the last connection ended with."""
+        return self._client.last_close if self._client is not None else None
+
+    def peers(self) -> dict[str, dict[str, Any]]:
+        """Who else is in the room, by connection."""
+        return self._client.peers() if self._client is not None else {}
+
+    # -- lifecycle
+
+    async def ready(self, door: RoomDoor | None = None) -> NotebookRoom:
+        """The notebook, synced. Costs nothing when the room is connected.
+
+        Args:
+            door: the door to open the room through, should it have to be
+                opened; the room's own by default.
+
+        Raises:
+            NotebookOpenElsewhere: the room is open in the other backend.
+            NotebookRoomRefused: the room does not admit this server.
+            RuntimeError: the room did not sync in time.
+        """
+        loop = asyncio.get_running_loop()
+        if self._gate is None or self.loop is not loop:
+            self._gate = asyncio.Lock()
+            self.loop = loop
+        async with self._gate:
+            client = self._client
+            if client is not None and client.synced:
+                return self
+            if client is not None:
+                try:
+                    await self._until_synced(client, client.wait_synced)
+                    return self
+                except RoomError as error:
+                    # Stopped for good (a token that expired, a server that
+                    # restarted without the room): opened again below.
+                    logger.info("Room of notebook %s is opened again: %s", self.path, error)
+                    self._client = None
+                    await client.close()
+            door = door or self._door
+            if door is None:
+                raise RuntimeError(f"Notebook {self.path} has no door to be opened through.")
+            await self._open(door)
+            return self
+
+    async def _open(self, door: RoomDoor) -> None:
+        url, headers = await door()
+        base_url, room_id, token = _room_address(url)
+        first = [token]
+
+        async def renewed() -> str:
+            # Asked once before the first connection: that token is at hand.
+            if first:
+                return first.pop() or ""
+            return _room_address((await door())[0])[2] or ""
+
+        client = RoomClient(
+            base_url,
+            KIND_NOTEBOOK,
+            room_id,
+            token=renewed if self._renew and token else token,
+            headers=headers,
+            doc=self.doc,
+            open_timeout=self._timeout,
+        )
+        client.user.update(
+            {
+                "name": os.environ.get("USER", "jupyter-mcp-server"),
+                "agent": f"jupyter-mcp-server/{__version__}",
+            }
+        )
+        try:
+            await self._until_synced(client, functools.partial(client.connect, self._timeout))
+        except RoomRefused as error:
+            raise NotebookRoomRefused(self.path, error) from error
+        except RoomError as error:
+            raise RuntimeError(f"Notebook {self.path} failed to load: {error}") from error
+        except BaseException:
+            await client.close()
+            raise
+        self._client = client
+        self.opened += 1
+        client.set_presence(None)
+
+    async def _until_synced(
+        self, client: RoomClient, wait: Callable[[], Awaitable[Any]]
+    ) -> None:
+        """Wait for the room to sync, and stop at once when it says it is
+        open elsewhere: a client keeps trying such a room, the caller is told."""
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + self._timeout
+        waiting = asyncio.ensure_future(wait())
+        try:
+            while True:
+                done, _ = await asyncio.wait({waiting}, timeout=_REFUSAL_POLL)
+                if done:
+                    waiting.result()
+                    return
+                close = client.last_close
+                if close is not None and close[0] == CLOSE_OPEN_ELSEWHERE:
+                    raise NotebookOpenElsewhere(self.path, close[1])
+                if loop.time() >= deadline:
+                    raise RuntimeError(
+                        f"Notebook {self.path} failed to load: its room did not sync within "
+                        f"{self._timeout:g}s"
+                        + (f" (last close: {close[0]} {close[1]})" if close else "")
+                        + "."
+                    )
+        except asyncio.TimeoutError as error:
+            raise RuntimeError(
+                f"Notebook {self.path} failed to load: its room did not sync within "
+                f"{self._timeout:g}s."
+            ) from error
+        finally:
+            if not waiting.done():
+                waiting.cancel()
+                await asyncio.gather(waiting, return_exceptions=True)
+
+    async def flush(self, timeout: float | None = FLUSH_TIMEOUT) -> None:
+        """Wait until what was written is on the socket."""
+        client = self._client
+        if client is not None and client.synced:
+            await client.flush(timeout)
+
+    async def close(self) -> None:
+        """Leave the room: what is queued is sent first."""
+        client, self._client = self._client, None
+        if client is not None:
+            await client.close()
+
+    def discard(self) -> None:
+        """Leave the room from a synchronous call: closed on its own loop
+        when that loop still runs, dropped with it otherwise."""
+        client, self._client = self._client, None
+        loop = self.loop
+        if client is None or loop is None or loop.is_closed():
+            return
+        try:
+            running = asyncio.get_running_loop()
+        except RuntimeError:
+            running = None
+        closing: Any
+        if running is loop:
+            closing = loop.create_task(client.close())
+        elif loop.is_running():
+            # From another thread than the room's.
+            closing = asyncio.run_coroutine_threadsafe(client.close(), loop)
+        else:
+            return
+        _CLOSING.add(closing)
+        closing.add_done_callback(_CLOSING.discard)
+
+    # -- writing
+
+    def transaction(self) -> AbstractContextManager[Any]:
+        """Send what the block writes as one update, or nothing if it raises.
+
+        The block does not await.
+        """
+        if self._client is None:
+            raise RuntimeError(f"Notebook {self.path} is not connected.")
+        return self._client.transaction()
+
+    def _require_update(self) -> None:
+        if self.read_only:
+            raise PermissionError(
+                f"Notebook {self.path} is view-only for this server: its room does not "
+                "accept edits made with this credential."
+            )
+
+
+def _refusing_view_only(name: str) -> Callable[..., Any]:
+    method = getattr(LoroNotebookModel, name)
+
+    @functools.wraps(method)
+    def guarded(self: NotebookRoom, *args: Any, **kwargs: Any) -> Any:
+        self._require_update()
+        return method(self, *args, **kwargs)
+
+    return guarded
+
+
+# An edit of a view-only room would be dropped by its server without a word:
+# it is refused here instead.
+for _name in (
+    "__setitem__",
+    "__delitem__",
+    "insert",
+    "set_notebook_metadata",
+    "set_cell_metadata",
+    "set_cell_source",
+    "delete_cell",
+    "delete_many_cells",
+    "execute_cell",
+):
+    setattr(NotebookRoom, _name, _refusing_view_only(_name))
+del _name
 
 #: Spacer's documents API, where the session id and the notebook-scoped token
 #: are fetched and the room is served.
@@ -100,6 +429,13 @@ def _datalayer_room_url_with_scoped_token(
     return f"{ws_base}{_DATALAYER_DOCUMENTS_ENDPOINT}/ws/{room_id}?{urlencode(params)}"
 
 
+def _running_loop() -> asyncio.AbstractEventLoop | None:
+    try:
+        return asyncio.get_running_loop()
+    except RuntimeError:
+        return None
+
+
 def _credential_fingerprint(token: str | None) -> str:
     """What an entry remembers of the credential it was bound with.
 
@@ -117,19 +453,32 @@ def _code_sandbox_reports_alive(code_sandbox: Any) -> bool:
 
 class NotebookConnection:
     """
-    Context manager for Notebook connections that handles the lifecycle
-    of NbModelClient instances.
+    Context manager handing a tool call the shared notebook it works on.
 
-    Note: This is only used in MCP_SERVER mode with remote Jupyter servers that have RTC enabled.
-    In JUPYTER_SERVER mode (local), notebook content is accessed directly via contents_manager.
+    On Loro (the default) the notebook is a `NotebookRoom` kept by the
+    notebook manager: entering finds it connected, leaving waits for what was
+    written to be sent and keeps the room. On Yjs a `NbModelClient` is opened
+    for the call and closed after it.
+
+    Note: This is only used in MCP_SERVER mode with remote document servers.
+    In JUPYTER_SERVER mode (local), the notebook is reached in process.
     """
 
-    def __init__(self, notebook_info: dict[str, str], is_local: bool = False):
+    def __init__(
+        self,
+        notebook_info: dict[str, str],
+        is_local: bool = False,
+        rooms: dict[tuple[str, str, str], NotebookRoom] | None = None,
+    ):
         self.notebook_info = notebook_info
         self.is_local = is_local
-        self._notebook: NbModelClient | None = None
+        #: The rooms kept between calls; without them the room is this
+        #: connection's own and is closed with it.
+        self._rooms = rooms
+        self._notebook: Any = None
+        self._room: NotebookRoom | None = None
 
-    async def __aenter__(self) -> NbModelClient:
+    async def __aenter__(self) -> NotebookModel:
         """Enter context, establish notebook connection."""
         if self.is_local:
             raise ValueError(
@@ -141,28 +490,26 @@ class NotebookConnection:
         server_url = self.notebook_info.get("server_url") or config.resolved_document_url()
         # The caller's forwarded credential wins over the token the entry was
         # registered with, which is the configured one (GHSA-g635-4824-3mgr).
+        forwarded = caller_token()
         token = (
-            caller_token()
+            forwarded
             or self.notebook_info.get("token")
             or config.configured_document_token()
         )
         path = self.notebook_info.get("path", config.document_id)
+
+        if config.notebook_toolset == NOTEBOOKS_LORO:
+            return await self._enter_room(server_url, token, path, config, bool(forwarded))
 
         from jupyter_mcp_server.server_context import ServerContext
         server_context = ServerContext.get_instance()
         auth_headers = server_context.document_auth_headers
 
         ws_url = self._get_ws_url(server_url, token, path, config, auth_headers)
-        # _get_ws_url may have re-authenticated on an expired cookie; re-read the
-        # (possibly rotated) cookie so the WebSocket handshake uses a fresh one
-        # rather than the snapshot captured before any relogin.
-        auth_headers = server_context.document_auth_headers
-        websocket_headers = (
-            {"Cookie": auth_headers["Cookie"]}
-            if auth_headers and "Cookie" in auth_headers
-            else None
+        websocket_headers = self._websocket_headers()
+        self._notebook = get_notebook_client(
+            ws_url, backend="yjs", additional_headers=websocket_headers
         )
-        self._notebook = NbModelClient(ws_url, additional_headers=websocket_headers)
         await self._notebook.__aenter__()
         # Older nbmodel clients only log a warning when the document never syncs
         # (e.g. it is larger than the websocket message limit), leaving an empty
@@ -177,6 +524,69 @@ class NotebookConnection:
             )
         return self._notebook
 
+    @staticmethod
+    def _websocket_headers() -> dict[str, str] | None:
+        """The cookie of a password login, for the websocket handshake.
+
+        Read after the websocket URL was asked for: that request may have
+        logged in again on an expired cookie, and the handshake wants the
+        fresh one rather than a snapshot taken before.
+        """
+        from jupyter_mcp_server.server_context import ServerContext
+
+        auth_headers = ServerContext.get_instance().document_auth_headers
+        if auth_headers and "Cookie" in auth_headers:
+            return {"Cookie": auth_headers["Cookie"]}
+        return None
+
+    async def _enter_room(self, server_url, token, path, config, forwarded: bool) -> NotebookRoom:
+        """The notebook's Loro room: the one kept for it, opened when there
+        is none. Kept per credential, so a room is only ever handed to the
+        caller whose authority opened it."""
+        key = (server_url, path, _credential_fingerprint(token))
+        room = self._rooms.get(key) if self._rooms is not None else None
+        if room is not None and room.loop is not None and room.loop is not _running_loop():
+            # Its connection lives on a loop that is not this one (a host
+            # that restarted its loop): it cannot be awaited from here.
+            room.discard()
+            room = None
+
+        async def door() -> tuple[str, dict[str, str] | None]:
+            from jupyter_mcp_server.server_context import ServerContext
+
+            # The door is an HTTP request: off the loop.
+            url = await asyncio.to_thread(
+                self._get_ws_url,
+                server_url,
+                token,
+                path,
+                config,
+                ServerContext.get_instance().document_auth_headers,
+            )
+            return url, self._websocket_headers()
+
+        if room is None:
+            # A forwarded credential is not kept past the request that brought
+            # it: such a room has no door of its own, is opened through the
+            # door of each call, and never renews its token by itself.
+            room = NotebookRoom(
+                path,
+                None if forwarded else door,
+                renew=config.document_provider == "datalayer",
+            )
+            if self._rooms is not None:
+                self._rooms[key] = room
+
+        try:
+            await room.ready(door)
+        except BaseException:
+            if self._rooms is not None and not room.synced and room.opened == 0:
+                # Never opened: nothing to keep.
+                self._rooms.pop(key, None)
+            raise
+        self._room = room
+        return room
+
     def _get_ws_url(self, server_url, token, path, config, auth_headers):
         """Fetch the collaboration WebSocket URL, retrying once after a re-login
         if the session cookie has expired (HTTP 401 or 403 on the session PUT).
@@ -189,8 +599,12 @@ class NotebookConnection:
         """
         from jupyter_mcp_server.server_context import ServerContext
 
+        backend = config.collaboration_backend
+
         def build(headers):
-            if config.document_provider == "datalayer":
+            # A Loro room on Datalayer is entered with the token its door
+            # gives, which is already good for this one notebook.
+            if config.document_provider == "datalayer" and config.notebook_toolset == NOTEBOOKS_YJS:
                 from jupyter_nbmodel_client.helpers import REQUEST_TIMEOUT
 
                 return _datalayer_room_url_with_scoped_token(
@@ -206,6 +620,7 @@ class NotebookConnection:
                 path=path,
                 provider=config.document_provider,
                 headers=headers or None,
+                backend=backend,
             )
 
         try:
@@ -231,6 +646,22 @@ class NotebookConnection:
         that owns this connection forever; any exception being propagated through this
         context manager still surfaces normally either way.
         """
+        room, self._room = self._room, None
+        if room is not None:
+            try:
+                # What the call wrote is on the socket before it answers.
+                await room.flush()
+            except (asyncio.TimeoutError, RoomError) as error:
+                logger.warning(
+                    "Notebook %s: what was written is not sent yet (%r); the room sends "
+                    "it when it is connected again.",
+                    room.path,
+                    error,
+                )
+            finally:
+                if self._rooms is None:
+                    await room.close()
+            return
         if self._notebook:
             try:
                 await asyncio.wait_for(
@@ -277,6 +708,9 @@ class NotebookManager:
 
     def __init__(self):
         self._notebooks: dict[str, dict[str, Any]] = {}
+        #: The Loro rooms kept between tool calls, one per notebook and
+        #: credential: (server URL, path, credential fingerprint).
+        self._rooms: dict[tuple[str, str, str], NotebookRoom] = {}
         self._default_notebook_name = "default"
         self._current_notebook: str | None = None  # Currently active notebook
 
@@ -310,6 +744,7 @@ class NotebookManager:
 
         # Determine if this is local (JUPYTER_SERVER) mode or HTTP (MCP_SERVER) mode
         is_local_mode = server_url == "local"
+        replaced = self._notebooks.get(name, {}).get("notebook_info")
 
         self._notebooks[name] = {
             "code_sandbox": code_sandbox,
@@ -324,6 +759,11 @@ class NotebookManager:
                 "path": path or config.document_id,
             },
         }
+
+        if replaced is not None:
+            # The name points at another notebook now: the room of the one it
+            # pointed at is left, unless another name still uses it.
+            self._leave_rooms(replaced.get("server_url"), replaced.get("path"))
 
         # For backward compatibility: if this is the first notebook or it's "default",
         # set it as the current notebook
@@ -382,7 +822,9 @@ class NotebookManager:
                 # Ignore errors during code sandbox cleanup
                 pass
             finally:
+                info = self._notebooks[name]["notebook_info"]
                 del self._notebooks[name]
+                self._leave_rooms(info.get("server_url"), info.get("path"))
 
                 # If we removed the current notebook, update the current pointer
                 if self._current_notebook == name:
@@ -397,6 +839,27 @@ class NotebookManager:
                         self._current_notebook = None
             return True
         return False
+
+    def _leave_rooms(self, server_url: str | None, path: str | None) -> None:
+        """Leave the rooms of a notebook no entry points at any more."""
+        still_used = any(
+            data["notebook_info"].get("server_url") == server_url
+            and data["notebook_info"].get("path") == path
+            for data in self._notebooks.values()
+        )
+        if still_used:
+            return
+        for key in [key for key in self._rooms if key[:2] == (server_url, path)]:
+            self._rooms.pop(key).discard()
+
+    async def close_rooms(self) -> None:
+        """Leave every notebook room: when the server stops."""
+        rooms, self._rooms = list(self._rooms.values()), {}
+        for room in rooms:
+            if room.loop is _running_loop():
+                await room.close()
+            else:
+                room.discard()
 
     def ensure_bound_to_caller(self, name: str) -> None:
         """Refuse a notebook's kernel to a caller with another credential.
@@ -527,10 +990,11 @@ class NotebookManager:
         """
         if name not in self._notebooks:
             raise ValueError(f"Notebook '{name}' does not exist in manager")
-        # Not bound to its caller: each connection is opened afresh with the
-        # credential of the caller using it (see NotebookConnection).
+        # Not bound to its caller: a connection is opened with the credential
+        # of the caller using it, and a kept room is only handed to the
+        # credential that opened it (see NotebookConnection).
 
-        return NotebookConnection(self._notebooks[name]["notebook_info"])
+        return NotebookConnection(self._notebooks[name]["notebook_info"], rooms=self._rooms)
 
     def restart_notebook(self, name: str) -> bool:
         """
@@ -642,7 +1106,8 @@ class NotebookManager:
                     "server_url": config.resolved_document_url(),
                     "token": config.resolved_document_token(),
                     "path": config.document_id,
-                }
+                },
+                rooms=self._rooms,
             )
 
         return self.get_notebook_connection(current)

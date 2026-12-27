@@ -27,13 +27,15 @@ dependencies = [
     "code-sandboxes>=1.12.7",
     "datalayer-reactor>=1.0.4",
     "reactor_mcp_server>=1.0.4",
-    "jupyter-nbmodel-client>=1.5.1",
-    "jupyter-server-nbmodel>=0.2.8",
+    # The shared notebooks: Loro rooms (loro-sync) holding the nbformat
+    # mapping of nbmodel, reached through jupyter-nbmodel-client.
+    "jupyter-nbmodel-client>=1.6.0",
+    "jupyter-server-nbmodel>=0.3.0",
+    "loro-sync>=2.0.0",
+    "nbmodel>=2.0.0",
     "jupyter-server-client>=0.1.1",
     "jupyter_server>=2.10,<3",
-    "jupyter-collaboration>=5",
     "mcp[cli]>=2,<3",
-    "pycrdt>=0.14.3",
     "pydantic",
     "python-jsonpath>=2.0,<3",
     "uvicorn",
@@ -57,7 +59,19 @@ coreweave = ["code-sandboxes[coreweave]"]
 e2b = ["code-sandboxes[e2b]"]
 sandboxes = ["code-sandboxes[all]"]
 jupyterlab = ["jupyter-mcp-tools>=0.1.7"]
+# What --collaboration-backend yjs needs: the Yjs notebook client and the
+# rooms of jupyter-collaboration.
+yjs = [
+    "jupyter-nbmodel-client[yjs]>=1.6.0",
+    "jupyter-server-nbmodel[yjs]>=0.3.0",
+    "jupyter-collaboration>=5",
+    "pycrdt>=0.14.3",
+]
 test = [
+    "jupyter-nbmodel-client[yjs]>=1.6.0",
+    "jupyter-server-nbmodel[yjs]>=0.3.0",
+    "jupyter-collaboration>=5",
+    "pycrdt>=0.14.3",
     "httpx2",
     "ipykernel",
     "matplotlib",

@@ -7,12 +7,12 @@
 `notifications` publishes the changes this server makes: a tool edits a
 cell and the subscribers hear of it, through the same process. What it
 cannot see is a person typing in JupyterLab, or another server's agent
-editing the same document — this server's notebook connections are per
-call, and between calls there is no live document to observe.
+editing the same document.
 
-This is the persistent connection that was missing: one per notebook a
-session has bound with `use_notebook`, held for as long as the notebook is
-bound, observing the shared document. A change whose transaction origin is
+This is the observation that was missing: one per notebook a session has
+bound with `use_notebook`, held for as long as the notebook is bound. On
+Loro it listens to the room the notebook's tools already keep; on Yjs, where
+a tool's connection lasts one call, it holds a connection of its own. A change whose transaction origin is
 not this client's own is somebody else's, and is published exactly as a
 local edit is — through `publish_notebook_updated`, onto the same bus, so a
 subscriber cannot tell the two apart, which is the point.
@@ -239,6 +239,9 @@ class NotebookWatchers:
             await self._close(connection)
             return
         watch.connection = connection
+        if getattr(client, "backend", "") == "loro":
+            await self._run_on_room(watch, client, connection)
+            return
         own = getattr(client, "_changes_origin", None)
         ydoc = getattr(getattr(client, "_doc", None), "_ydoc", None)
         if ydoc is None or not hasattr(ydoc, "observe"):
@@ -263,6 +266,33 @@ class NotebookWatchers:
                 except Exception:  # noqa: BLE001
                     pass
             _drop(watch.cell_subscription)
+            await self._close(connection)
+
+    async def _run_on_room(self, watch: Watch, notebook: Any, connection: Any) -> None:
+        """Watch a notebook held in a Loro room.
+
+        The room is the one the tools of this notebook write through, so
+        nothing is connected for the watch. The notebook says of each change
+        whether it was made here and which cells it touched: what this server
+        wrote is left to `fold`, the rest is somebody's.
+        """
+        watch.loop = asyncio.get_running_loop()
+
+        def changed(change: Any) -> None:
+            if change.local:
+                return
+            watch.cells.update(str(one) for one in change.cells if one)
+            watch.changes_seen += 1
+            self._arm(watch)
+
+        unobserve = notebook.observe(changed)
+        try:
+            logger.info("👀 Watching notebook [%s] for changes made elsewhere", watch.name)
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            pass
+        finally:
+            unobserve()
             await self._close(connection)
 
     def _observe(self, watch: Watch, ydoc: Any, own: Any) -> None:

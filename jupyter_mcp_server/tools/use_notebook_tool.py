@@ -13,11 +13,10 @@ from typing import Any, Literal
 
 import nbformat
 from jupyter_core.utils import ensure_async
-from jupyter_nbmodel_client import NbModelClient
 from jupyter_server_client import JupyterServerClient, NotFoundError
 
 from jupyter_mcp_server.hooks import HookEvent, HookRegistry
-from jupyter_mcp_server.models import Notebook
+from jupyter_mcp_server.models import Notebook, NotebookWindow
 from jupyter_mcp_server.notebook_manager import NotebookManager
 from jupyter_mcp_server.tools._base import BaseTool, ServerMode
 
@@ -979,17 +978,9 @@ async def append_notebook_preview_and_open_ui(
                 notebook = Notebook()
 
         elif mode == ServerMode.MCP_SERVER and notebook_manager is not None:
-            nbclient_supports_headers = (
-                "additional_headers" in inspect.signature(NbModelClient).parameters
-            )
-            if auth_headers and not code_sandbox_token and not nbclient_supports_headers:
-                info_list.append(
-                    "\nNotebook preview skipped: current jupyter_nbmodel_client "
-                    "does not support websocket auth headers in password-only mode."
-                )
-                return
             async with notebook_manager.get_current_connection() as notebook_content:
-                notebook = Notebook(**notebook_content.as_dict())
+                # Only the cells shown are read.
+                notebook = NotebookWindow.read(notebook_content, 0, 20)
 
         if notebook is not None:
             info_list.append(f"\nNotebook has {len(notebook)} cells.")

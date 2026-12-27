@@ -141,8 +141,8 @@ Kaggle:
 }
 ```
 
-The local JupyterLab needs `jupyter-collaboration` installed; without it,
-notebook tools fail with a 404 on `/api/collaboration/session/...`. The JWT
+The local JupyterLab needs `jupyter-server-nbmodel` 0.3.0 or later installed;
+without it, notebook tools fail with a 404 on `/api/loro/session/...`. The JWT
 embedded in the Kaggle URL authenticates the requests.
 
 ## Configuration

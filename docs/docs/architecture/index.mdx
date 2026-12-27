@@ -323,9 +323,15 @@ An explicit `kernel_id` is verified to be alive. If the notebook has no session
 for that kernel, `use_notebook` creates one so JupyterLab can find it. Pass
 `kernel_id=NEW` when an isolated kernel is wanted instead of an existing one.
 
-In MCP_SERVER mode `NotebookConnection` opens the notebook's collaborative
-document with `NbModelClient` (jupyter-nbmodel-client over Y.js), so cell edits
-land in the same document the user's JupyterLab is showing. Execution goes
+In MCP_SERVER mode `NotebookConnection` hands a tool the notebook's shared
+document, so cell edits land in the same document the user's JupyterLab is
+showing. With the default toolset, `notebooks-loro`, that is a `NotebookRoom`
+the notebook manager keeps: the room is joined once per notebook and
+credential, a tool call reads it from memory and its writes go out as one
+update, and the notebook watcher listens on the same connection. A room open on
+the other backend (close code `4009`) is reported as such. With
+the `notebooks-yjs` toolset a `NbModelClient` (jupyter-nbmodel-client over
+Y.js) is opened for each call, as before 2.3. Execution goes
 through a `CodeSandboxClient` built by `sandbox_client.py`.
 
 By default that client drives the kernel from this process and writes each
@@ -430,7 +436,8 @@ registered, which is what lets another extension narrow it **by name** instead
 of registering the same name and hoping to load second.
 
 This server's own eighteen tools are offered the same way, by a built-in
-`CoreToolsExtension` in the `notebooks` toolset, and one Python extension
+`CoreToolsExtension` in the `notebooks-loro` toolset (`notebooks-yjs` on a
+server set to Yjs), and one Python extension
 ships in `extensions/`:
 
 - **jupyter-mcp-sandboxes** (`extensions/sandboxes`) — the sandbox lifecycle tools
@@ -582,5 +589,5 @@ extensions/
 - [MCP Specification](https://modelcontextprotocol.io/specification)
 - [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk)
 - [Jupyter Server extensions](https://jupyter-server.readthedocs.io/en/latest/developers/extensions.html)
-- [Jupyter NbModel Client](https://github.com/datalayer/jupyter-nbmodel-client) and [Y.js](https://github.com/yjs/yjs)
+- [Jupyter NbModel Client](https://github.com/datalayer/jupyter-nbmodel-client), [loro-sync](https://github.com/datalayer/loro-sync), [nbmodel](https://github.com/datalayer/nbmodel) and [Loro](https://loro.dev); [Y.js](https://github.com/yjs/yjs) with the Yjs backend
 - [code-sandboxes](https://github.com/datalayer/code-sandboxes)

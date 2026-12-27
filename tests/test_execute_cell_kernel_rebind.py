@@ -45,7 +45,7 @@ class WorkingExecutionStack:
 
 class _Extension:
     def __init__(self, execution_stack):
-        self._Extension__execution_stack = execution_stack
+        self._execution_stack = execution_stack
 
 
 class _ExtensionManager:

@@ -3,7 +3,38 @@ title: Troubleshooting
 slug: /troubleshoot
 ---
 
+## Notebook is open elsewhere (close code 4009)
+
+A tool call fails with:
+
+```text
+Notebook analysis.ipynb is open elsewhere: its Loro room refused this server with close code 4009 ...
+```
+
+A notebook is held by one collaboration backend at a time, Loro or Yjs. The
+notebook is open on the other one: somebody has it open in an application that
+uses Yjs while the MCP server uses Loro (the default since 2.3.0), or the other
+way round. Its room refuses every connection with WebSocket close code `4009`
+until the other room is empty.
+
+To fix it, do one of these:
+
+- Close the notebook where it is open on the other backend, then call the tool
+  again. The room opens as soon as the other one is empty.
+- Run both sides on the same backend. For a Jupyter Server, install
+  `jupyter-server-nbmodel` 0.3.0 or later and leave its default (Loro). To stay
+  on Yjs everywhere, start the MCP server with `--notebook-toolset notebooks-yjs`
+  (see [Notebook toolset](/operations/configuration#notebook-toolset)).
+
+## Notebook tools fail with 404 on `/api/loro/session`
+
+The Jupyter Server does not host Loro rooms. Install `jupyter-server-nbmodel`
+0.3.0 or later on it and restart it, or start the MCP server with
+`--notebook-toolset notebooks-yjs` if that Jupyter Server runs `jupyter-collaboration`.
+
 ## Notebook cells duplicated after reconnecting
+
+This section is about the Yjs backend (the `notebooks-yjs` toolset).
 
 Users in [issue #251](https://github.com/datalayer/jupyter-mcp-server/issues/251)
 reported whole sets of notebook cells being appended again, with cell source but

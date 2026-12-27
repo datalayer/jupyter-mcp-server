@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from jupyter_nbmodel_client import NotebookModel  # type: ignore[import-untyped]
+from jupyter_nbmodel_client import YNotebookModel  # type: ignore[import-untyped]
 
 from jupyter_mcp_server import server
 from jupyter_mcp_server.config import reset_config, set_config
@@ -51,7 +51,7 @@ def install_notebook(monkeypatch, notebook, kernel):
 @pytest.mark.parametrize("stream", [False, True])
 @pytest.mark.parametrize("tool_name", ["execute_cell", "insert_execute_code_cell"])
 async def test_cell_tools_forward_resolved_timeout(monkeypatch, stream, tool_name):
-    notebook = NotebookModel()
+    notebook = YNotebookModel()
     notebook.insert_cell(0, "pass", "code")
     execute = Mock(return_value={"status": "ok", "execution_count": 1})
     monkeypatch.setattr(notebook, "execute_cell", execute)
@@ -75,7 +75,7 @@ async def test_cell_tools_forward_resolved_timeout(monkeypatch, stream, tool_nam
     "reply", [None, {"status": "ok", "execution_count": None}, {"status": "aborted"}]
 )
 async def test_cell_without_reply_is_not_completed(monkeypatch, stream, reply):
-    notebook = NotebookModel()
+    notebook = YNotebookModel()
     notebook.insert_cell(0, "pass", "code")
     monkeypatch.setattr(notebook, "execute_cell", Mock(return_value=reply))
     call = ExecuteCellTool().execute(
@@ -126,7 +126,7 @@ def short_default_kernel(jupyter_server):
 
 @pytest.mark.asyncio
 async def test_live_insert_execute_outlasts_client_default(monkeypatch, short_default_kernel):
-    notebook = NotebookModel()
+    notebook = YNotebookModel()
     code = "import time; time.sleep(5); print('done')"
 
     async def insert(self, **kwargs):
@@ -160,7 +160,7 @@ async def test_live_code_outlasts_client_default(short_default_kernel):
 async def test_tool_interrupts_before_backend_budget(monkeypatch, stream):
     interrupted = Event()
     kernel = SimpleNamespace(interrupt=Mock(side_effect=interrupted.set))
-    notebook = NotebookModel()
+    notebook = YNotebookModel()
     notebook.insert_cell(0, "pass", "code")
 
     def execute(index, client, *, timeout):

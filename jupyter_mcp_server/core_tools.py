@@ -45,12 +45,39 @@ from reactor_mcp_server import McpExtension, ToolSpec, Toolset
 
 logger = logging.getLogger(__name__)
 
-#: The toolset this server's own tools belong to.
-#:
-#: A client that wants nothing else asks for it by name — ``/mcp?only=notebooks``
-#: — and one that says nothing gets it, because a Jupyter MCP server without
-#: the notebook tools is not what anybody connected for.
-CORE_TOOLSET = "notebooks"
+
+def core_toolset() -> str:
+    """The toolset this server's own tools belong to: ``notebooks-loro`` or
+    ``notebooks-yjs``, the one this server is set to (``--notebook-toolset``,
+    ``JUPYTER_MCP_NOTEBOOK_TOOLSET``; ``notebooks-loro`` when nothing says).
+
+    The name is the choice of how the shared notebooks are opened, so a
+    server offers the one that is true of it and not the other: the document
+    server holds a notebook in Loro or in Yjs, and tools offered under the
+    other name would be refused the room on their first call. There is no
+    bare ``notebooks``.
+
+    A client that wants nothing else asks for it by name —
+    ``/mcp?only=notebooks-loro`` — and one that says nothing gets it, because
+    a Jupyter MCP server without the notebook tools is not what anybody
+    connected for.
+    """
+    from jupyter_mcp_server.config import get_config  # noqa: PLC0415
+
+    return get_config().notebook_toolset
+
+
+#: What each toolset says of itself to a client choosing one.
+_DESCRIPTIONS = {
+    "notebooks-loro": (
+        "Read, edit and run notebooks on a Jupyter server or a code sandbox. "
+        "The shared notebooks are opened in Loro rooms."
+    ),
+    "notebooks-yjs": (
+        "Read, edit and run notebooks on a Jupyter server or a code sandbox. "
+        "The shared notebooks are opened in the Yjs rooms of jupyter-collaboration."
+    ),
+}
 
 
 class CoreToolsExtension(McpExtension):
@@ -77,15 +104,8 @@ class CoreToolsExtension(McpExtension):
         )
 
     def toolsets(self) -> tuple[Toolset, ...]:
-        return (
-            Toolset(
-                name=CORE_TOOLSET,
-                description=(
-                    "Read, edit and run notebooks on a Jupyter server or a "
-                    "code sandbox."
-                ),
-            ),
-        )
+        name = core_toolset()
+        return (Toolset(name=name, description=_DESCRIPTIONS[name]),)
 
     def tools(self) -> tuple[ToolSpec, ...]:
         """Every tool the server registered on itself, as a `ToolSpec`.
@@ -113,6 +133,7 @@ class CoreToolsExtension(McpExtension):
         from jupyter_mcp_server.server import SCAFFOLD_TOOLS, mcp  # noqa: PLC0415
 
         manager = mcp._tool_manager
+        toolset = core_toolset()
         specs: list[ToolSpec] = []
         for name in SCAFFOLD_TOOLS:
             tool: Any = manager.get_tool(name)
@@ -126,7 +147,7 @@ class CoreToolsExtension(McpExtension):
                     description=tool.description or "",
                     title=tool.title or "",
                     annotations=tool.annotations,
-                    toolset=CORE_TOOLSET,
+                    toolset=toolset,
                 )
             )
         return specs

@@ -11,7 +11,7 @@ from jupyter_core.utils import ensure_async
 from jupyter_server_client import JupyterServerClient
 from mcp.types import ImageContent
 
-from jupyter_mcp_server.models import Notebook
+from jupyter_mcp_server.models import Notebook, NotebookWindow
 from jupyter_mcp_server.notebook_manager import NotebookManager
 from jupyter_mcp_server.tools._base import BaseTool, ServerMode
 from jupyter_mcp_server.utils import (
@@ -53,6 +53,7 @@ class ReadCellTool(BaseTool):
         Returns:
             Cell information dictionary
         """
+        cell = None
         if mode == ServerMode.JUPYTER_SERVER and contents_manager is not None:
             # Local mode: try the live YDoc first (collaborative session), same
             # as every cell-mutation tool, so a read right after our own write
@@ -90,13 +91,21 @@ class ReadCellTool(BaseTool):
             # pre-configured notebook (--document-id) when notebook_name is
             # None, so no explicit guard is needed here.
             async with resolve_notebook_connection(notebook_manager, notebook_name) as notebook_content:
-                notebook = Notebook(**notebook_content.as_dict())
+                # One cell is read, not the notebook.
+                total = len(notebook_content)
+                position = cell_index if cell_index >= 0 else total + cell_index
+                if not 0 <= position < total:
+                    return f"Cell index {cell_index} is out of range. Notebook has {total} cells."
+                cell = NotebookWindow.read(notebook_content, position, 1).cells[0]
         else:
             raise ValueError(f"Invalid mode or missing required clients: mode={mode}")
 
-        if cell_index >= len(notebook):
-            return f"Cell index {cell_index} is out of range. Notebook has {len(notebook)} cells."
-        cell = notebook[cell_index]
+        if cell is None:
+            if cell_index >= len(notebook):
+                return (
+                    f"Cell index {cell_index} is out of range. Notebook has {len(notebook)} cells."
+                )
+            cell = notebook[cell_index]
         info_list = []
         # add cell metadata
         info_list.append(

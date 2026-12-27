@@ -11,7 +11,7 @@ from jupyter_mcp_server.capabilities import get_capabilities
 
 import typer
 
-from jupyter_mcp_server.cli.commands.connect import DocumentProvider
+from jupyter_mcp_server.cli.commands.connect import DocumentProvider, NotebookToolset
 from jupyter_mcp_server.utils import (
     do_start,
     parse_bool_option,
@@ -58,6 +58,7 @@ def _resolve_and_start(
     sandbox_environment: str | None = None,
     sandbox_gpu: str | None = None,
     capability: list[str] | None = None,
+    notebook_toolset: str = NotebookToolset.loro.value,
 ) -> None:
     # Applied before anything starts, so a tool that consults a capability
     # sees the operator's answer on its very first call. An unknown name
@@ -120,6 +121,7 @@ def _resolve_and_start(
         code_sandbox_channels_url=code_sandbox_channels_url,
         sandbox_environment=sandbox_environment,
         sandbox_gpu=sandbox_gpu,
+        notebook_toolset=notebook_toolset,
     )
 
 
@@ -194,6 +196,21 @@ def server_callback(
             ),
         ),
     ] = DocumentProvider.jupyter,
+    notebook_toolset: Annotated[
+        NotebookToolset,
+        typer.Option(
+            "--notebook-toolset",
+            envvar="JUPYTER_MCP_NOTEBOOK_TOOLSET",
+            help=(
+                "The toolset the notebook tools are offered in, which is also how "
+                "the shared notebooks are opened. `notebooks-loro` (the default) "
+                "joins the Loro rooms of jupyter-server-nbmodel on a Jupyter Server "
+                "and of spacer on Datalayer. `notebooks-yjs` joins the Yjs rooms of "
+                "jupyter-collaboration. It must be the one the document server "
+                "holds the notebook in: the other one is refused with close code 4009."
+            ),
+        ),
+    ] = NotebookToolset.loro,
     jupyterlab: Annotated[
         str,
         typer.Option(
@@ -418,6 +435,7 @@ def server_callback(
         port=port,
         host=host,
         document_provider=document_provider.value,
+        notebook_toolset=notebook_toolset.value,
         jupyterlab=jupyterlab,
         open_notebook_in_ui=open_notebook_in_ui,
         allowed_jupyter_mcp_tools=allowed_jupyter_mcp_tools,
@@ -504,6 +522,21 @@ def start_command(
             ),
         ),
     ] = DocumentProvider.jupyter,
+    notebook_toolset: Annotated[
+        NotebookToolset,
+        typer.Option(
+            "--notebook-toolset",
+            envvar="JUPYTER_MCP_NOTEBOOK_TOOLSET",
+            help=(
+                "The toolset the notebook tools are offered in, which is also how "
+                "the shared notebooks are opened. `notebooks-loro` (the default) "
+                "joins the Loro rooms of jupyter-server-nbmodel on a Jupyter Server "
+                "and of spacer on Datalayer. `notebooks-yjs` joins the Yjs rooms of "
+                "jupyter-collaboration. It must be the one the document server "
+                "holds the notebook in: the other one is refused with close code 4009."
+            ),
+        ),
+    ] = NotebookToolset.loro,
     jupyterlab: Annotated[
         str,
         typer.Option(
@@ -725,6 +758,7 @@ def start_command(
         port=port,
         host=host,
         document_provider=document_provider.value,
+        notebook_toolset=notebook_toolset.value,
         jupyterlab=jupyterlab,
         open_notebook_in_ui=open_notebook_in_ui,
         allowed_jupyter_mcp_tools=allowed_jupyter_mcp_tools,

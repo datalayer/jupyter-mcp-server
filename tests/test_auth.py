@@ -861,6 +861,9 @@ class TestNotebookConnectionAuth:
             document_url="http://localhost:8888",
             code_sandbox_password="secret",
             document_provider="jupyter",
+            # The Yjs client is what these tests stand in for; the Loro room's
+            # handshake is covered in test_notebook_room.py.
+            notebook_toolset="notebooks-yjs",
         )
 
         from jupyter_mcp_server.tools import ServerMode
@@ -902,7 +905,7 @@ class TestNotebookConnectionAuth:
             "jupyter_mcp_server.notebook_manager.get_notebook_websocket_url",
             return_value="ws://localhost:8888/api/collaboration/room/abc",
         ), patch(
-            "jupyter_mcp_server.notebook_manager.NbModelClient"
+            "jupyter_mcp_server.notebook_manager.get_notebook_client"
         ) as MockClient:
             mock_notebook = MagicMock()
             mock_notebook.__aenter__ = fake_aenter
@@ -932,7 +935,7 @@ class TestNotebookConnectionAuth:
             "jupyter_mcp_server.notebook_manager.get_notebook_websocket_url",
             return_value="ws://localhost:8888/api/collaboration/room/abc",
         ) as mock_ws_url, patch(
-            "jupyter_mcp_server.notebook_manager.NbModelClient"
+            "jupyter_mcp_server.notebook_manager.get_notebook_client"
         ) as MockClient:
             mock_notebook = MagicMock()
             mock_notebook.__aenter__ = fake_aenter
@@ -964,7 +967,7 @@ class TestNotebookConnectionAuth:
             "jupyter_mcp_server.notebook_manager.get_notebook_websocket_url",
             return_value="ws://localhost:8888/api/collaboration/room/abc",
         ), patch(
-            "jupyter_mcp_server.notebook_manager.NbModelClient"
+            "jupyter_mcp_server.notebook_manager.get_notebook_client"
         ) as MockClient:
             mock_notebook = MagicMock()
             mock_notebook.__aenter__ = fake_aenter

@@ -104,17 +104,18 @@ and at 2025-11-25 it is not.
 
 The publish above is the server's own: a tool edits a cell and says so on
 its way out. A person typing in JupyterLab, or another server's agent
-editing the same document, is not a tool call here — and this server's
-notebook connections are per call, so between calls there was no live
-document to observe.
+editing the same document, is not a tool call here.
 
-`watchers.py` is the persistent connection that was missing: one per
-notebook a session has bound with `use_notebook`, held for as long as it is
-bound, observing the shared document. A transaction whose origin is not
-this client's own is somebody else's, and is published through the same
-`publish_notebook_updated` onto the same bus, so a subscriber cannot tell
-the two apart. Own edits are not announced twice: the tool publishes them,
-and pycrdt hands an observer the origin's *hash*, which is what is compared.
+`watchers.py` is the observation that was missing: one per notebook a
+session has bound with `use_notebook`, held for as long as it is bound. On
+Loro it listens to the room the notebook's tools already keep, which says of
+each change whether it was made here and which cells it touched. On Yjs,
+where a tool's connection lasts one call, it holds a connection of its own
+and compares transaction origins (pycrdt hands an observer the origin's
+*hash*). A change that is not this server's own is somebody else's, and is
+published through the same `publish_notebook_updated` onto the same bus, so
+a subscriber cannot tell the two apart. Own edits are not announced twice:
+the tool publishes them.
 Debounced to a quarter second, so a person typing is one notification and
 not a hundred. `JUPYTER_MCP_WATCH_NOTEBOOKS=false` turns the connections
 off, for a deployment whose configured publisher is fed by the document

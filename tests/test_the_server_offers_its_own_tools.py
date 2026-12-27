@@ -27,9 +27,19 @@ import pytest
 from reactor import PluginCompatibility, PluginManifest
 from reactor_mcp_server import McpExtension, ToolExtension
 
-from jupyter_mcp_server.core_tools import CORE_TOOLSET, CoreToolsExtension
-from jupyter_mcp_server.extensions import ExtensionManager
+from jupyter_mcp_server.config import NOTEBOOK_TOOLSET_ENV, reset_config, set_config
+from jupyter_mcp_server.core_tools import CoreToolsExtension
+from jupyter_mcp_server.extensions import EXTENSIONS_ENV, ExtensionManager
 from jupyter_mcp_server.server import SCAFFOLD_TOOLS, mcp
+
+
+@pytest.fixture(autouse=True)
+def _the_default_toolset(monkeypatch):
+    """Every test starts from a server nobody told which toolset to offer."""
+    monkeypatch.delenv(NOTEBOOK_TOOLSET_ENV, raising=False)
+    reset_config()
+    yield
+    reset_config()
 
 
 class TestWhatTheServerShips:
@@ -52,8 +62,16 @@ class TestWhatTheServerShips:
 
     def test_they_are_one_toolset_a_client_can_ask_for(self):
         extension = CoreToolsExtension()
-        assert [toolset.name for toolset in extension.toolsets()] == [CORE_TOOLSET]
-        assert all(spec.toolset == CORE_TOOLSET for spec in extension.tools())
+        assert [toolset.name for toolset in extension.toolsets()] == ["notebooks-loro"]
+        assert all(spec.toolset == "notebooks-loro" for spec in extension.tools())
+
+    def test_the_toolset_is_named_for_how_the_notebooks_are_opened(self):
+        """A server set to Yjs offers `notebooks-yjs`, and only that."""
+        set_config(notebook_toolset="notebooks-yjs")
+        extension = CoreToolsExtension()
+        assert [toolset.name for toolset in extension.toolsets()] == ["notebooks-yjs"]
+        assert {spec.toolset for spec in extension.tools()} == {"notebooks-yjs"}
+        assert "Yjs" in extension.toolsets()[0].description
 
     def test_lifting_happens_once(self):
         """Twice would read a server that resolved tools are now on, and
@@ -75,13 +93,36 @@ class TestAHostBuildsAServerThatHasThem:
         assert "execute_cell" in built.tool_names
         assert "read_cell" in built.tool_names
 
-    def test_a_client_can_ask_for_them_alone(self):
+    def test_a_client_can_ask_for_them_alone(self, monkeypatch):
+        from reactor_mcp_server import parse_selection
+
+        # Only this server's own extension: a toolset is a subject, and an
+        # installed extension may add its tools to this one (loro-sync does).
+        monkeypatch.setenv(EXTENSIONS_ENV, "none-but-this-server")
+        manager = ExtensionManager()
+        manager.discover()
+        built = manager.host.build(parse_selection("only=notebooks-loro"))
+        assert set(built.tool_names) == set(SCAFFOLD_TOOLS)
+
+    def test_there_is_no_bare_notebooks_toolset(self):
+        """No alias: `notebooks` names nothing, the host says so, and a
+        client that asked for it alone gets none of the notebook tools."""
         from reactor_mcp_server import parse_selection
 
         manager = ExtensionManager()
         manager.discover()
-        built = manager.host.build(parse_selection(f"only={CORE_TOOLSET}"))
-        assert set(built.tool_names) == set(SCAFFOLD_TOOLS)
+        built = manager.host.build(parse_selection("only=notebooks"))
+        assert built.unknown == frozenset({"notebooks"})
+        assert not set(built.tool_names) & set(SCAFFOLD_TOOLS)
+
+    def test_a_server_on_loro_does_not_offer_notebooks_yjs(self):
+        from reactor_mcp_server import parse_selection
+
+        manager = ExtensionManager()
+        manager.discover()
+        built = manager.host.build(parse_selection("only=notebooks-yjs"))
+        assert built.unknown == frozenset({"notebooks-yjs"})
+        assert not set(built.tool_names) & set(SCAFFOLD_TOOLS)
 
 
 class TestABuiltServerIsFurnished:
@@ -276,7 +317,7 @@ class TestTheExtensionsAreStarted:
         extension instances — a `launch_sandbox` writing to a sandbox
         registry nothing else reads.
         """
-        from jupyter_mcp_server.extensions import ExtensionManager
+        from jupyter_mcp_server.extensions import EXTENSIONS_ENV, ExtensionManager
 
         fresh = ExtensionManager()
         Counts.started = 0

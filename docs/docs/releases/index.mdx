@@ -12,6 +12,95 @@ only. Upgrade with `pip install -U "jupyter-mcp-server>=2"`.
 
 :::
 
+## Jupyter MCP Server 2.3
+
+**Notebooks are opened in [Loro](https://loro.dev) rooms.** Until now the server
+reached a notebook through the Yjs room of `jupyter-collaboration`, and connected
+to it again for every tool call. It now joins the notebook's Loro room, the same
+one JupyterLab and the Datalayer notebooks are in, and stays in it.
+
+### What changes
+
+- **The toolset is renamed: `notebooks-loro` or `notebooks-yjs`.** There is no
+  `notebooks` toolset any more. The notebook tools are offered under one of two
+  names, and the name says how the shared notebooks are opened: `notebooks-loro`
+  (the default) or `notebooks-yjs`. A server offers the one it is set to. A URL
+  that asked for `notebooks` (`/mcp?only=notebooks`) asks for `notebooks-loro`
+  now; pick `notebooks-yjs` to stay on Yjs. The tools keep their names.
+- **Loro is the default.** On a Jupyter Server the rooms are those of
+  `jupyter-server-nbmodel` (`PUT /api/loro/session/{path}`, then
+  `/api/loro/ws/notebook/{roomId}`); on Datalayer, those of spacer
+  (`GET /api/spacer/v1/sync/notebook/{id}`, then the room it names).
+- **Your Jupyter Server needs `jupyter-server-nbmodel` 0.3.0 or later.**
+  `jupyter-collaboration` is no longer needed, and no longer installed with this
+  package. A Jupyter Server without the Loro rooms answers 404 on
+  `/api/loro/session/...`.
+- **One connection per notebook.** The room is joined when a notebook is first
+  used and left when it is released with `unuse_notebook` or the server stops.
+  Between the two, a tool call opens nothing: it reads the notebook the room keeps
+  in memory, and what it writes is sent as one update. A tool that shows a few
+  cells reads those cells, not the notebook.
+- **Changes made by others are seen on the same connection.** Notebook update
+  notifications no longer hold a second connection per notebook.
+- **A view-only room refuses edits.** When the credential may only view a
+  notebook, an editing tool fails saying so, instead of an edit the room drops.
+
+### Choosing Yjs
+
+Yjs stays available, under its own toolset name. Install the extra and pick
+`notebooks-yjs`:
+
+```bash
+pip install "jupyter-mcp-server[yjs]"
+jupyter-mcp-server start --notebook-toolset notebooks-yjs ...
+# or
+JUPYTER_MCP_NOTEBOOK_TOOLSET=notebooks-yjs jupyter-mcp-server start ...
+```
+
+The setting takes `notebooks-loro` or `notebooks-yjs` and nothing else: any
+other value, `notebooks` included, stops the server at start with a message
+naming the two. There is no separate backend setting beside it.
+
+The document server must run Yjs too. On a Jupyter Server that is
+`jupyter-collaboration` together with
+`jupyter lab --Extension.collaboration_backend=yjs` (the setting of
+`jupyter-server-nbmodel`, installed with its `yjs` extra). Run as a Jupyter
+Server extension, the MCP server opens the notebooks of the Jupyter Server it
+is in with the backend that server runs; set `notebook_toolset` on the
+extension to the matching name. A toolset named for the other backend is
+refused on the first tool call, with a message saying what to set.
+
+### Close code 4009: open elsewhere
+
+One backend holds a notebook at a time. While somebody has a notebook open in
+Yjs, its Loro room refuses every connection with WebSocket close code `4009`,
+and the other way round. A tool call on such a notebook fails at once with:
+
+```text
+Notebook analysis.ipynb is open elsewhere: its Loro room refused this server with close code 4009 ...
+```
+
+Nothing is retried behind the call and nothing is written. Close the notebook
+where it is open on the other backend, or run the MCP server and the people
+working on the notebook on the same backend, then call the tool again.
+
+### Breaking changes
+
+| Was | Is |
+|---|---|
+| the `notebooks` toolset | `notebooks-loro` (default) or `notebooks-yjs`; `notebooks` names nothing |
+| Yjs rooms of `jupyter-collaboration`, always | Loro rooms by default; Yjs with `--notebook-toolset notebooks-yjs` and the `yjs` extra |
+| `jupyter-collaboration`, `pycrdt` installed with the package | in the `yjs` extra |
+| `jupyter-server-nbmodel` any version on the Jupyter Server | 0.3.0 or later |
+| a room that did not open read as an error about syncing | a refusal names its close code; `4009` is reported as "open elsewhere" |
+
+There is no automatic fallback from one backend to the other.
+
+### Dependencies
+
+`jupyter-nbmodel-client>=1.6.0`, `loro-sync>=2.0.0`, `nbmodel>=2.0.0`,
+`jupyter-server-nbmodel>=0.3.0`.
+
 ## Jupyter MCP Server 2.2
 
 **Extensions are built on [`reactor_mcp_server`](https://pypi.org/project/reactor-mcp-server/) now.** The mechanism this
@@ -74,7 +163,8 @@ registered at all.
 
 **This server's own tools are contributions too.** `use_notebook`,
 `execute_cell`, `list_notebooks` and the other seventeen are offered by a
-built-in extension, in the `notebooks` toolset. Two things follow: an
+built-in extension, in the `notebooks` toolset (renamed in 2.3: `notebooks-loro`
+or `notebooks-yjs`). Two things follow: an
 extension can narrow one by naming it in `tool_extensions()`, instead of
 reaching into the running server's tool manager to take the original off and
 register a replacement; and a host that builds a server per toolset selection

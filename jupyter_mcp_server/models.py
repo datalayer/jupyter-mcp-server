@@ -203,6 +203,7 @@ class Notebook(BaseModel):
         search: str | None = None,
         cell_type: Literal["code", "markdown", "raw"] | None = None,
         selected: Collection[int] | None = None,
+        index_offset: int = 0,
     ):
         """
         Format notebook output based on response format and range parameters.
@@ -214,6 +215,8 @@ class Notebook(BaseModel):
             cell_type: Only show cells of this type
             selected: Only show cells at these notebook indices (as returned by
                 :meth:`select_cell_indices`). None means no restriction.
+            index_offset: The notebook index of this object's first cell, when it
+                holds only some of the notebook's cells (see `NotebookWindow`).
         Returns:
             Formatted output string
         """
@@ -228,7 +231,9 @@ class Notebook(BaseModel):
         selected_set = set(selected) if selected is not None else None
         candidates = (
             (index, cell)
-            for index, cell in enumerate(self.cells[start_index:], start=start_index)
+            for index, cell in enumerate(
+                self.cells[start_index:], start=start_index + index_offset
+            )
             if cell.matches(search, cell_type) and (selected_set is None or index in selected_set)
         )
         cells_to_show = list(islice(candidates, limit or None))
@@ -262,3 +267,48 @@ class Notebook(BaseModel):
                 info_list.append("\n\n")
 
             return "\n".join(info_list)
+
+
+class NotebookWindow(Notebook):
+    """Some consecutive cells of a notebook, listed under their notebook indices.
+
+    What a tool shows after an edit is a few cells around it. Read from a
+    shared notebook, only those cells are converted, however long the
+    notebook is and however large its outputs are.
+    """
+
+    #: The notebook index of the first cell held.
+    offset: Annotated[int, Field(default=0)]
+    #: The number of cells of the whole notebook.
+    total: Annotated[int, Field(default=0)]
+
+    @classmethod
+    def read(cls, notebook: Any, start_index: int = 0, limit: int = 0) -> "NotebookWindow":
+        """The `limit` cells of a shared notebook from `start_index` on (all
+        of them from there when `limit` is 0)."""
+        total = len(notebook)
+        start = max(0, min(start_index, total))
+        stop = total if not limit else min(total, start + limit)
+        return cls(
+            cells=[Cell(**notebook[index]) for index in range(start, stop)],
+            offset=start,
+            total=total,
+        )
+
+    def __len__(self) -> int:
+        return self.total
+
+    def format_output(
+        self,
+        response_format: Literal["brief", "detailed"] = "brief",
+        start_index: int = 0,
+        limit: int = 0,
+        **filters: Any,
+    ):
+        return super().format_output(
+            response_format=response_format,
+            start_index=max(0, start_index - self.offset),
+            limit=limit,
+            index_offset=self.offset,
+            **filters,
+        )

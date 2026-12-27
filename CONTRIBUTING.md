@@ -107,7 +107,7 @@ When adding tests for new features or modifying existing tools, ensure your test
 1. **Set Up Your Environment:**
 
    ```bash
-   pip install jupyterlab jupyter-collaboration ipykernel
+   pip install jupyterlab "jupyter-server-nbmodel>=0.3.0" ipykernel
    ```
 
 1. **Start Jupyter Server:**

@@ -22,11 +22,11 @@ another client had in flight.
 import asyncio
 from typing import Any, Literal
 
-from jupyter_nbmodel_client import NbModelClient, get_notebook_websocket_url
 from jupyter_server_client import JupyterServerClient
 from mcp.types import ImageContent
 
 from jupyter_mcp_server.jupyter_extension.backends.base import Backend
+from jupyter_mcp_server.notebook_manager import NotebookConnection, NotebookRoom
 
 
 class RemoteBackend(Backend):
@@ -50,6 +50,8 @@ class RemoteBackend(Backend):
         self.code_sandbox_token = code_sandbox_token
         self._documents_client: JupyterServerClient | None = None
         self._sandbox_client: JupyterServerClient | None = None
+        #: The Loro rooms kept between operations (see `NotebookConnection`).
+        self._rooms: dict[tuple[str, str, str], NotebookRoom] = {}
 
     # -- clients ------------------------------------------------------------
 
@@ -85,14 +87,16 @@ class RemoteBackend(Backend):
         """
         return await asyncio.to_thread(call, *args)
 
-    def _document(self, path: str) -> NbModelClient:
-        """A live connection to one collaborative notebook."""
-        return NbModelClient(
-            get_notebook_websocket_url(
-                server_url=self.document_url,
-                path=path,
-                token=self.document_token,
-            )
+    def _document(self, path: str) -> NotebookConnection:
+        """The shared notebook at `path`, for one operation.
+
+        The same construct the MCP tools use: in the collaboration backend
+        the server is configured with, and on Loro in a room kept between
+        operations.
+        """
+        return NotebookConnection(
+            {"server_url": self.document_url, "token": self.document_token, "path": path},
+            rooms=self._rooms,
         )
 
     # Notebook operations
@@ -142,8 +146,9 @@ class RemoteBackend(Backend):
     ) -> list[dict[str, Any]]:
         """Read cells from the collaborative document."""
         async with self._document(path) as notebook:
-            cells = [dict(cell) for cell in notebook[:]]
-        return cells[start_index:end_index]
+            # Only the cells asked for are read.
+            indices = range(len(notebook))[start_index:end_index]
+            return [dict(notebook[index]) for index in indices]
 
     async def append_cell(
         self, path: str, cell_type: Literal["code", "markdown"], source: str | list[str]

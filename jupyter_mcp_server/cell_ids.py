@@ -67,6 +67,18 @@ def _id_of(cell: Any) -> str:
     return str(getattr(cell, "id", "") or "")
 
 
+def _ids_in(notebook: Any) -> list[str]:
+    """The ids of a shared notebook's cells, without reading the cells.
+
+    A Loro notebook lists its ids itself; a Yjs one is read off its cells
+    array, which is the live document and not a copy.
+    """
+    listed = getattr(notebook, "cell_ids", None)
+    if listed is not None:
+        return [str(one or "") for one in listed]
+    return [_id_of(cell) for cell in notebook._doc.ycells]
+
+
 async def cell_ids(
     *,
     mode: Any,
@@ -100,7 +112,7 @@ async def cell_ids(
         if serverapp:
             model = await get_notebook_model(serverapp, notebook_path)
             if model is not None:
-                return [_id_of(cell) for cell in model._doc.ycells]
+                return _ids_in(model)
         import nbformat
 
         with open(notebook_path, encoding="utf-8") as handle:
@@ -108,7 +120,7 @@ async def cell_ids(
 
     if notebook_manager is not None:
         async with resolve_notebook_connection(notebook_manager, notebook_name) as notebook:
-            return [_id_of(cell) for cell in notebook._doc.ycells]
+            return _ids_in(notebook)
 
     raise ValueError("no way to read this notebook's cells")
 
