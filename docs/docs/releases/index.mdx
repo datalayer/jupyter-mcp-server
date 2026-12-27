@@ -108,6 +108,26 @@ extension identified itself to the plugin platform as a release from before
 the entry-point group it is published on existed. Its README named that old
 group too, which produced an extension nothing discovers.
 
+### 2.2.9
+
+**A forwarded caller credential is the one presented upstream**
+([GHSA-g635-4824-3mgr](https://github.com/datalayer/jupyter-mcp-server/security/advisories/GHSA-g635-4824-3mgr)).
+With a configured `--code-sandbox-token` or `--document-token` and a verifier
+that forwards the caller's bearer (`FORWARD_CLAIM`), the tools still sent the
+configured token to Jupyter: a caller holding only `notebooks:read` listed
+files and ran code with the configured identity. Every request made for such a
+caller now presents the caller's token — the contents and kernel clients, new
+kernel connections, the collaboration document and the runtime `/execute`
+route — and the kernel of a notebook connected with one credential is refused
+to a caller presenting another.
+
+**Delegated scopes are enforced in `MCP_SERVER` mode.** Each tool call and
+resource read is checked against the caller's scopes before dispatch, from the
+same table extension mode uses: `notebooks:read` cannot run `execute_code` or
+edit a cell, and a tool with no declared requirement needs `notebooks:write`
+and `code:execute`. An unscoped credential — `--mcp-token`, a Jupyter token —
+keeps full authority, as before.
+
 ## Jupyter MCP Server 2.1
 
 Most of 2.1 is about the same thing: **a server does work a client cannot see,

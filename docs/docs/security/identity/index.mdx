@@ -191,6 +191,23 @@ Both are read wherever a token is needed, so a tool cannot forget to ask. A
 verifier that would rather not pass the credential through returns an
 `AccessToken` with an empty `token`, and the configured one is used as before.
 
+What a forwarded credential reaches, it reaches as the caller:
+
+- the contents, kernels and sessions client a tool is handed is one built
+  with the caller's token, never the configured one, and the configured
+  password session's cookies are not sent with it;
+- a new kernel connection, the collaboration document and the runtime
+  `/execute` route present the caller's token;
+- a notebook connected with `use_notebook` keeps the kernel connection it was
+  opened with, so that kernel is only handed back to a caller presenting the
+  same credential. Another caller still reads and edits the notebook with
+  their own token, but is refused its kernel (executing, restarting,
+  `unuse_notebook`) and connects the notebook under a `notebook_name` of their
+  own to run code.
+
+The configured token stays in use for what the server does for itself: its
+startup, the auto-enrolled default notebook, and the operator's `/api/connect`.
+
 :::warning This depends on the transport being stateless
 
 The identity is a `ContextVar`, and whether a tool can see it depends on which
@@ -221,10 +238,11 @@ transport stateful, do not rely on `identity.token`.
 
 Passing the credential per request covers the document and sandbox tokens. It
 does not make a single process multi-tenant, and it was never going to: the
-configuration is a singleton, `ServerContext` caches HTTP clients with a token
-baked into their sessions, and `NotebookManager` holds the notebooks that have
-been used. Each is correct for one person and none is safe to share, and every
-future piece of cached state would be another one to find.
+configuration is a singleton (`connect_to_jupyter` changes it for everyone),
+and `NotebookManager` holds the notebooks that have been used, so their names,
+paths and the active-notebook pointer are shared. Each is correct for one
+person and none is safe to share, and every future piece of cached state would
+be another one to find.
 
 So the supported way to serve several users is **one server process per user**,
 with authentication and authorization in front of them. A process is a boundary
@@ -244,6 +262,15 @@ keeps each request acting with the one it arrived with.
 :::
 
 ## Using the identity in a tool
+
+The server checks the delegated scopes of every tool call and resource read
+before dispatch, in both modes, from one table: reading tools need
+`notebooks:read`, editing tools `notebooks:write`, running code `code:execute`.
+A tool the table does not list — an extension's own — needs `notebooks:write`
+and `code:execute`, so a restricted client cannot call it until its
+requirement is declared. An unscoped identity passes every check.
+
+A tool that needs a finer decision reads the identity itself:
 
 ```python
 from jupyter_mcp_server.identity import current_identity

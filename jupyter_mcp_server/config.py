@@ -13,7 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field
 JUPYTER_SERVER_VARIANT = "jupyter-server"
 
 
-def _caller_token() -> str | None:
+def caller_token() -> str | None:
     """The credential of the request being served, when there is one.
 
     Imported inside the function because :mod:`identity` is a small leaf
@@ -203,7 +203,7 @@ class JupyterMCPConfig(BaseModel):
         everyone. Reading it here rather than at each call site means a tool
         cannot forget to ask.
         """
-        return _caller_token() or self.configured_document_token()
+        return caller_token() or self.configured_document_token()
 
     def configured_document_token(self) -> str | None:
         """Document server token as configured, without the caller's.
@@ -218,7 +218,7 @@ class JupyterMCPConfig(BaseModel):
 
         The same rule as the document token, for the server that runs code.
         """
-        return _caller_token() or self.code_sandbox_token
+        return caller_token() or self.code_sandbox_token
 
     def is_local_code_sandbox(self) -> bool:
         """Check if code sandbox URL is set to local."""

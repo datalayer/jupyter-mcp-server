@@ -21,6 +21,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 import asyncio
+import hashlib
 import logging
 import re
 from types import TracebackType
@@ -31,7 +32,7 @@ import requests
 
 from jupyter_nbmodel_client import NbModelClient, get_notebook_websocket_url
 
-from .config import get_config
+from .config import caller_token, get_config
 
 if TYPE_CHECKING:
     from code_sandboxes import CodeSandboxClient
@@ -99,6 +100,16 @@ def _datalayer_room_url_with_scoped_token(
     return f"{ws_base}{_DATALAYER_DOCUMENTS_ENDPOINT}/ws/{room_id}?{urlencode(params)}"
 
 
+def _credential_fingerprint(token: str | None) -> str:
+    """What an entry remembers of the credential it was bound with.
+
+    A digest rather than the token itself: the entry only has to tell one
+    credential from another, and need not hold a key that outlives the request.
+    ``""`` stands for "no forwarded credential", the configured one.
+    """
+    return hashlib.sha256(token.encode()).hexdigest() if token else ""
+
+
 def _code_sandbox_reports_alive(code_sandbox: Any) -> bool:
     """Ask the sandbox object itself whether it is alive."""
     return hasattr(code_sandbox, "is_alive") and bool(code_sandbox.is_alive())
@@ -128,7 +139,13 @@ class NotebookConnection:
 
         config = get_config()
         server_url = self.notebook_info.get("server_url") or config.resolved_document_url()
-        token = self.notebook_info.get("token") or config.resolved_document_token()
+        # The caller's forwarded credential wins over the token the entry was
+        # registered with, which is the configured one (GHSA-g635-4824-3mgr).
+        token = (
+            caller_token()
+            or self.notebook_info.get("token")
+            or config.configured_document_token()
+        )
         path = self.notebook_info.get("path", config.document_id)
 
         from jupyter_mcp_server.server_context import ServerContext
@@ -244,7 +261,10 @@ class NotebookManager:
     :attr:`~jupyter_mcp_server.identity.Identity.token` — so a shared entry
     still cannot be *read* without the reader's own authority behind it. What
     is shared is the alias and its binding, which leaks the existence and path
-    of a notebook rather than its contents.
+    of a notebook rather than its contents. An entry also holds a kernel
+    connection opened with the credential of whoever bound it, so that
+    connection is only handed to a caller presenting the same credential: see
+    :meth:`ensure_bound_to_caller`.
 
     A deployment serving several users should therefore run **one process per
     user** rather than sharing one. That is the supported pattern, not a
@@ -294,6 +314,8 @@ class NotebookManager:
         self._notebooks[name] = {
             "code_sandbox": code_sandbox,
             "is_local": is_local_mode,
+            # The credential the kernel connection was opened with.
+            "bound_credential": _credential_fingerprint(caller_token()),
             "notebook_info": {
                 "server_url": server_url or config.resolved_document_url(),
                 # The configured token, never the resolved one: a caller's
@@ -376,6 +398,32 @@ class NotebookManager:
             return True
         return False
 
+    def ensure_bound_to_caller(self, name: str) -> None:
+        """Refuse a notebook's kernel to a caller with another credential.
+
+        An entry's kernel connection authenticates as whoever bound it: the
+        configured token, or the forwarded credential of the caller who ran
+        ``use_notebook``. Handing it to a caller presenting another credential
+        would act for them with that authority (GHSA-g635-4824-3mgr).
+
+        Nothing is checked when no caller is authenticated at all: a background
+        task, the server's own startup, or an endpoint deliberately left
+        without authentication, where there is a single credential anyway.
+
+        Raises:
+            PermissionError: when the caller's credential is not the entry's.
+        """
+        from .identity import current_identity
+
+        if name not in self._notebooks or current_identity() is None:
+            return
+        bound = self._notebooks[name].get("bound_credential", "")
+        if bound != _credential_fingerprint(caller_token()):
+            raise PermissionError(
+                f"Notebook '{name}' was connected with another credential. "
+                "Connect it yourself with use_notebook under a notebook_name of your own."
+            )
+
     def get_code_sandbox(self, name: str) -> CodeSandboxClient | dict[str, Any] | None:
         """
         Get the code sandbox for a specific notebook.
@@ -385,8 +433,12 @@ class NotebookManager:
 
         Returns:
             Sandbox client (MCP_SERVER mode) or kernel metadata dict (JUPYTER_SERVER mode), or None if not found
+
+        Raises:
+            PermissionError: when it was bound with another caller's credential.
         """
         if name in self._notebooks:
+            self.ensure_bound_to_caller(name)
             return self._notebooks[name]["code_sandbox"]
         return None
 
@@ -405,6 +457,7 @@ class NotebookManager:
             True if updated, False if notebook is not managed
         """
         if name in self._notebooks:
+            self.ensure_bound_to_caller(name)
             self._notebooks[name]["code_sandbox"] = code_sandbox
             return True
         return False
@@ -474,6 +527,8 @@ class NotebookManager:
         """
         if name not in self._notebooks:
             raise ValueError(f"Notebook '{name}' does not exist in manager")
+        # Not bound to its caller: each connection is opened afresh with the
+        # credential of the caller using it (see NotebookConnection).
 
         return NotebookConnection(self._notebooks[name]["notebook_info"])
 
@@ -488,6 +543,7 @@ class NotebookManager:
             True if restarted successfully, False otherwise
         """
         if name in self._notebooks:
+            self.ensure_bound_to_caller(name)
             try:
                 code_sandbox = self._notebooks[name]["code_sandbox"]
                 restart = getattr(code_sandbox, "restart", None)

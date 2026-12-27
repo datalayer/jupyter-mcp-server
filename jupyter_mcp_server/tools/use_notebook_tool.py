@@ -1031,7 +1031,7 @@ async def append_notebook_preview_and_open_ui(
                 config = get_config()
                 if config.document_url and config.document_url != config.code_sandbox_url:
                     base_url = config.document_url
-                    token = config.document_token
+                    token = config.resolved_document_token()
                 elif code_sandbox_url:
                     base_url = code_sandbox_url
                     token = code_sandbox_token

@@ -546,7 +546,7 @@ class ExecuteCellTool(BaseTool):
                     )
                     return await execute_via_execution_stack_http(
                         server_url=_config.code_sandbox_url,
-                        token=None if auth_headers else _config.code_sandbox_token,
+                        token=None if auth_headers else _config.resolved_code_sandbox_token(),
                         auth_headers=auth_headers or None,
                         kernel_id=kid,
                         code=cell_source,

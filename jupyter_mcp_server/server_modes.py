@@ -48,7 +48,7 @@ def get_server_mode_and_clients() -> (
 
     # MCP_SERVER mode with HTTP clients
     sandbox_server_client = JupyterServerClient(
-        base_url=config.code_sandbox_url, token=config.code_sandbox_token
+        base_url=config.code_sandbox_url, token=config.resolved_code_sandbox_token()
     )
 
     return ("http", sandbox_server_client, None, None, None)

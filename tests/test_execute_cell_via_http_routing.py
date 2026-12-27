@@ -75,6 +75,7 @@ def _config(*, execute_via_http, variant="jupyter-server"):
         uses_sandbox_variant=lambda: variant != "jupyter-server",
         code_sandbox_url="https://runtime.example",
         code_sandbox_token="tok",
+        resolved_code_sandbox_token=lambda: "tok",
     )
 
 

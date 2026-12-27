@@ -2,7 +2,7 @@
 #
 # BSD 3-Clause License
 
-"""Authorization of MCP tool calls in Jupyter Server extension mode.
+"""Authorization of MCP tool calls.
 
 Authentication alone is not enough here. The tools reach the server's kernel and
 contents managers directly, so the Jupyter ``Authorizer`` that guards the native
@@ -19,6 +19,11 @@ is denied to restricted callers until someone decides what it needs.
 
 With Jupyter's default ``AllowAllAuthorizer`` and an unscoped identity, every
 check passes and behaviour is unchanged.
+
+The delegated scopes apply in MCP_SERVER mode too, where there is no Jupyter
+``Authorizer``: :class:`~jupyter_mcp_server.server.MCPServerWithCORS` checks
+them with :func:`scope_denial_reason` before every tool call and resource read
+(GHSA-g635-4824-3mgr), from the same table.
 
 @module jupyter_mcp_server.jupyter_extension.authz
 """
@@ -108,6 +113,18 @@ def requirement_for_tool(tool_name: str, arguments: dict[str, Any] | None) -> Re
     return requirement
 
 
+def scope_denial_reason(identity: Identity | None, requirement: Requirement) -> str | None:
+    """Which delegated scope the caller lacks, or ``None`` when it has them all.
+
+    An unscoped identity (a Jupyter token, ``--mcp-token``) and no identity at
+    all keep full authority: nothing was delegated.
+    """
+    for scope in requirement.scopes:
+        if identity is not None and not identity.has_scope(scope):
+            return f"the credential does not grant the '{scope}' scope"
+    return None
+
+
 async def denial_reason(handler, identity: Identity | None, requirement: Requirement) -> str | None:
     """Why the current request may not do this, or ``None`` when it may.
 
@@ -115,9 +132,9 @@ async def denial_reason(handler, identity: Identity | None, requirement: Require
     ``current_user`` are those of the request, exactly as the native routes use
     them.
     """
-    for scope in requirement.scopes:
-        if identity is not None and not identity.has_scope(scope):
-            return f"the credential does not grant the '{scope}' scope"
+    denied = scope_denial_reason(identity, requirement)
+    if denied:
+        return denied
 
     authorizer = getattr(handler, "authorizer", None)
     if authorizer is None:

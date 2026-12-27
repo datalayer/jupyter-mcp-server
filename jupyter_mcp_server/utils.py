@@ -21,7 +21,7 @@ from mcp.types import ImageContent
 # nothing.
 from jupyter_mcp_server.capabilities import KERNEL_AUTO_RESTART
 from jupyter_mcp_server.capabilities import enabled as capabilities_enabled
-from jupyter_mcp_server.config import ALLOW_IMG_OUTPUT
+from jupyter_mcp_server.config import ALLOW_IMG_OUTPUT, caller_token
 from jupyter_mcp_server.hooks import HookEvent, HookRegistry
 
 # Give the caller's deadline margin over the backend timeout: cell tools
@@ -821,6 +821,12 @@ def create_code_sandbox(
     existing_kernel_id = code_sandbox_id or config.code_sandbox_id
     if code_sandbox_id:
         config = config.model_copy(update={"code_sandbox_id": code_sandbox_id})
+    # Extensions read the token off the config they are handed: while serving a
+    # caller whose credential is forwarded, that is the caller's, never the
+    # configured one (GHSA-g635-4824-3mgr).
+    forwarded_token = caller_token()
+    if forwarded_token:
+        config = config.model_copy(update={"code_sandbox_token": forwarded_token})
 
     extension_manager = get_extension_manager()
     if ignore_active:
@@ -850,7 +856,7 @@ def create_code_sandbox(
     try:
         code_sandbox = create_jupyter_sandbox_client(
             server_url=config.code_sandbox_url,
-            token=None if auth_headers else config.code_sandbox_token,
+            token=None if auth_headers else config.resolved_code_sandbox_token(),
             kernel_id=config.code_sandbox_id,
             path=path,
             timeout=getattr(config, "execution_timeout", None),

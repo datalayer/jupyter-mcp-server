@@ -6,9 +6,11 @@
 Singleton to cache server mode and context managers.
 """
 
+from collections import OrderedDict
+
 from jupyter_server_client import JupyterServerClient
 
-from jupyter_mcp_server.config import get_config
+from jupyter_mcp_server.config import caller_token, get_config
 from jupyter_mcp_server.log import logger
 from jupyter_mcp_server.tools import ServerMode
 
@@ -27,6 +29,13 @@ class ServerContext:
     _code_sandbox_password_auth = None
     _document_password_auth = None
     _initialized = False
+    #: Clients built for callers whose credential is forwarded, keyed by
+    #: ``(base_url, token)``. A client authenticates every request with the
+    #: token it was built with, so the configured clients above must never
+    #: serve such a caller (GHSA-g635-4824-3mgr).
+    _caller_clients: OrderedDict | None = None
+    #: How many caller clients to keep before closing the least recent.
+    CALLER_CLIENTS_MAX = 32
 
     @classmethod
     def get_instance(cls):
@@ -51,6 +60,43 @@ class ServerContext:
             cls._instance._session_manager = None
             cls._instance._sandbox_server_client = None
             cls._instance._document_server_client = None
+            cls._instance._close_caller_clients()
+
+    def _close_caller_clients(self):
+        clients = self._caller_clients or {}
+        self._caller_clients = None
+        for client in clients.values():
+            client.close()
+
+    def _caller_token(self) -> str | None:
+        """The forwarded credential of the caller, in MCP_SERVER mode only.
+
+        JUPYTER_SERVER mode talks to its own managers, not over HTTP, so there
+        is nothing to present a credential to.
+        """
+        if self._mode != ServerMode.MCP_SERVER:
+            return None
+        return caller_token()
+
+    def _client_for_caller(self, base_url: str, token: str) -> JupyterServerClient:
+        """A client authenticating as the caller, built once per credential.
+
+        Never carries the configured password session or anonymous cookies:
+        the caller's token is the only credential it presents.
+        """
+        if self._caller_clients is None:
+            self._caller_clients = OrderedDict()
+        key = (base_url, token)
+        client = self._caller_clients.get(key)
+        if client is not None:
+            self._caller_clients.move_to_end(key)
+            return client
+        client = JupyterServerClient(base_url=base_url, token=token)
+        self._caller_clients[key] = client
+        while len(self._caller_clients) > self.CALLER_CLIENTS_MAX:
+            _, evicted = self._caller_clients.popitem(last=False)
+            evicted.close()
+        return client
 
     def _close_auth(self):
         """Close auth sessions if present; safe to call multiple times.
@@ -250,8 +296,16 @@ class ServerContext:
 
     @property
     def sandbox_server_client(self):
+        """HTTP client for the code sandbox server, as the caller being served.
+
+        A caller whose credential is forwarded gets a client presenting that
+        credential, never the configured one.
+        """
         if not self._initialized:
             self.initialize()
+        token = self._caller_token()
+        if token:
+            return self._client_for_caller(get_config().code_sandbox_url, token)
         return self._sandbox_server_client
 
     @property
@@ -259,10 +313,14 @@ class ServerContext:
         """Return an HTTP client for document server operations.
 
         Reuse the server client when ``document_url`` is unset or matches the
-        code sandbox URL; otherwise create a client with document auth.
+        code sandbox URL; otherwise create a client with document auth. A
+        caller whose credential is forwarded gets a client presenting it.
         """
         if not self._initialized:
             self.initialize()
+        token = self._caller_token()
+        if token:
+            return self._client_for_caller(get_config().resolved_document_url(), token)
         if self._document_server_client is not None:
             return self._document_server_client
         config = get_config()
@@ -288,9 +346,15 @@ class ServerContext:
         auth is active, reads the latest cookies from the JupyterServerClient
         session (which the server may have refreshed) rather than the stale
         login-time snapshot.
+
+        Empty as well while serving a caller whose credential is forwarded:
+        the configured session's cookies would otherwise authenticate the
+        request instead of the caller's token.
         """
         if not self._initialized:
             self.initialize()
+        if self._caller_token():
+            return {}
         if self._code_sandbox_password_auth is None:
             return {}
         if self._sandbox_server_client is not None:
@@ -313,10 +377,13 @@ class ServerContext:
         When code_sandbox_url == document_url, this returns the same fresh headers
         as `code_sandbox_auth_headers` (single shared session). When the document
         server is separate, returns the login-time headers from the dedicated
-        document auth.
+        document auth. Empty while serving a caller whose credential is
+        forwarded, as for the code sandbox.
         """
         if not self._initialized:
             self.initialize()
+        if self._caller_token():
+            return {}
         if self._document_password_auth is None:
             return {}
         # Shared session with code sandbox — read fresh cookies from the code sandbox client

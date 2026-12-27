@@ -17,7 +17,7 @@ from fastapi import Request
 from mcp.server import MCPServer
 from mcp.server.auth.provider import AccessToken
 from mcp.server.mcpserver import Context
-from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
+from mcp.server.mcpserver.exceptions import ResourceError, ToolError, UnexpectedToolError
 from mcp.types import ImageContent, ToolAnnotations
 from pydantic import Field
 from starlette.applications import Starlette
@@ -55,6 +55,8 @@ from jupyter_mcp_server.results import (
 from jupyter_mcp_server.tasks import tasks_extension
 from jupyter_mcp_server.hooks import with_hooks
 from jupyter_mcp_server.jupyter_extension.context import get_server_context
+from jupyter_mcp_server.identity import current_identity
+from jupyter_mcp_server.jupyter_extension import authz
 from jupyter_mcp_server.log import logger
 from jupyter_mcp_server.models import DocumentCodeSandbox
 from jupyter_mcp_server.notebook_manager import NotebookManager
@@ -343,13 +345,30 @@ class MCPServerWithCORS(MCPServer):
         the agent needs in order to recover — which notebook is not connected,
         which index is out of range, what the kernel said — so that text is put
         back, in the form mcp 1 used: ``Error executing tool <name>: <reason>``.
+
+        Every tool call passes here, so the caller's delegated scopes are
+        checked here, from the table extension mode uses (GHSA-g635-4824-3mgr).
         """
+        denied = authz.scope_denial_reason(
+            current_identity(), authz.requirement_for_tool(name, arguments)
+        )
+        if denied:
+            logger.warning("Refused tool %r: %s", name, denied)
+            raise ToolError(f"Not allowed to call {name}: {denied}")
         try:
             return await super().call_tool(name, arguments, context)
         except UnexpectedToolError as exc:
             cause = exc.__cause__
             logger.debug("Tool %r failed: %s", name, cause, exc_info=cause)
             raise ToolError(f"{exc}: {cause}") from cause
+
+    async def read_resource(self, uri, context=None):
+        """Read a resource, if the caller's delegated scopes allow reading."""
+        denied = authz.scope_denial_reason(current_identity(), authz.RESOURCE_READ_REQUIREMENT)
+        if denied:
+            logger.warning("Refused resources/read of %r: %s", str(uri), denied)
+            raise ResourceError(f"Not allowed to read {uri}: {denied}")
+        return await super().read_resource(uri, context)
 
     def streamable_http_app(
         self, *, json_response: bool = False, stateless_http: bool = True, **kwargs
@@ -938,7 +957,7 @@ async def use_notebook(
             session_manager=server_context.session_manager,
             notebook_manager=notebook_manager,
             code_sandbox_url=config.code_sandbox_url if config.code_sandbox_url != "local" else None,
-            code_sandbox_token=config.code_sandbox_token,
+            code_sandbox_token=config.resolved_code_sandbox_token(),
             auth_headers=server_context.code_sandbox_auth_headers or None,
         )
     )
@@ -976,7 +995,7 @@ async def use_notebook_by_name(
             contents_manager=server_context.contents_manager,
             notebook_manager=notebook_manager,
             code_sandbox_url=config.code_sandbox_url if config.code_sandbox_url != "local" else None,
-            code_sandbox_token=config.code_sandbox_token,
+            code_sandbox_token=config.resolved_code_sandbox_token(),
             auth_headers=server_context.code_sandbox_auth_headers or None,
         )
     )

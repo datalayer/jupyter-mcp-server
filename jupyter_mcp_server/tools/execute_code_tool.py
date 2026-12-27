@@ -85,7 +85,7 @@ class ExecuteCodeTool(BaseTool):
         auth_headers = ServerContext.get_instance().code_sandbox_auth_headers
         code_sandbox_client = create_jupyter_sandbox_client(
             server_url=config.code_sandbox_url,
-            token=None if auth_headers else config.code_sandbox_token,
+            token=None if auth_headers else config.resolved_code_sandbox_token(),
             kernel_id=kernel_id,
             timeout=getattr(config, "execution_timeout", None),
             reconnect_interval=getattr(config, "reconnect_interval", 0) or 0,
