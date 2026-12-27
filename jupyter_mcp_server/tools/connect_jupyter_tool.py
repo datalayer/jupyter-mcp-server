@@ -27,9 +27,7 @@ def _unset(value: str | None) -> bool:
     return value is None or value.lower() in ("none", "null", "")
 
 
-def _normalize_jupyter_url(
-    jupyter_url: str, jupyter_token: str | None
-) -> tuple[str, str | None]:
+def _normalize_jupyter_url(jupyter_url: str, jupyter_token: str | None) -> tuple[str, str | None]:
     """Strip query/fragment from `jupyter_url` and extract `?token=` if unset.
 
     `jupyter server list` prints URLs such as `http://127.0.0.1:8888/?token=...`.
@@ -43,8 +41,7 @@ def _normalize_jupyter_url(
         query_tokens = parse_qs(parsed.query).get("token")
         if query_tokens and query_tokens[0]:
             effective_token = query_tokens[0]
-    clean_path = parsed.path.rstrip("/")
-    clean_url = urlunsplit((parsed.scheme, parsed.netloc, clean_path, "", ""))
+    clean_url = urlunsplit((parsed.scheme, parsed.netloc, parsed.path, "", ""))
     return clean_url, effective_token
 
 
@@ -62,9 +59,7 @@ def _check_jupyter_server(jupyter_url: str, jupyter_token: str | None) -> None:
     """
     clean_url, effective_token = _normalize_jupyter_url(jupyter_url, jupyter_token)
     url = f"{clean_url.rstrip('/')}/api/status"
-    headers = (
-        {"Authorization": f"token {effective_token}"} if not _unset(effective_token) else {}
-    )
+    headers = {"Authorization": f"token {effective_token}"} if not _unset(effective_token) else {}
     try:
         response = requests.get(url, headers=headers, timeout=_STATUS_TIMEOUT_SECONDS)
     except requests.exceptions.RequestException as error:
