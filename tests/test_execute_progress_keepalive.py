@@ -93,11 +93,13 @@ async def test_stream_path_emits_progress_callback_during_long_cell():
     cell = {"source": "time.sleep(3)", "outputs": []}
     kernel = FakeKernel()
     progress = ProgressRecorder()
+    # A cell can itself print text that looks like a progress message.
+    printed = "[PROGRESS: 1.0s elapsed, 0 outputs so far]\n"
 
     def execute_impl():
         time.sleep(2.2)
         cell["outputs"] = [
-            {"output_type": "stream", "name": "stdout", "text": "hello\n"}
+            {"output_type": "stream", "name": "stdout", "text": printed}
         ]
 
     manager = FakeNotebookManager(FakeNotebook(cell, execute_impl))
@@ -114,8 +116,7 @@ async def test_stream_path_emits_progress_callback_during_long_cell():
 
     assert progress.events, "expected at least one MCP progress keepalive event"
     assert all(event["elapsed"] > 0 for event in progress.events)
-    assert any("[COMPLETED" in entry for entry in result if isinstance(entry, str))
-    assert any("[PROGRESS:" in entry for entry in result if isinstance(entry, str))
+    assert result == [printed]
 
 
 @pytest.mark.asyncio

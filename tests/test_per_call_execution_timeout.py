@@ -65,8 +65,11 @@ async def test_cell_tools_forward_resolved_timeout(monkeypatch, stream, tool_nam
     kwargs = {"cell_index": 0, "timeout": 8, "stream": stream}
     if tool_name == "insert_execute_code_cell":
         kwargs["cell_source"] = "pass"
-    await getattr(server, tool_name)(**kwargs)
+    result = await getattr(server, tool_name)(**kwargs)
     execute.assert_called_once_with(0, kernel, timeout=13)
+    # Waiting for a silent cell must not turn a progress update into an output.
+    assert result.structured_content["outputs"] == []
+    assert result.structured_content["count"] == 0
 
 
 @pytest.mark.asyncio
@@ -138,7 +141,8 @@ async def test_live_insert_execute_outlasts_client_default(monkeypatch, short_de
     result = await server.insert_execute_code_cell(
         cell_index=0, cell_source=code, timeout=10, stream=True
     )
-    assert "done" in " ".join(result.structured_content["outputs"])
+    assert result.structured_content["outputs"] == ["done\n"]
+    assert result.structured_content["count"] == 1
     assert notebook[0]["execution_count"] is not None
 
 
