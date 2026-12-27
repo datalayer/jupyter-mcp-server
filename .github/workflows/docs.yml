@@ -44,7 +44,9 @@ jobs:
       - name: Regenerate the MCP reference
         working-directory: docs/sourcey
         run: |
-          node snapshot.mjs jupyter-mcp-server mcp.json
+          # Only this repository's own extensions: a dependency that registers
+          # extensions of its own (loro-sync) is not part of this reference.
+          JUPYTER_MCP_EXTENSIONS=sandboxes node snapshot.mjs jupyter-mcp-server mcp.json
           python gen_sourcemap.py ../.. sourcemap.json
           python dump_config.py config-fields.json
           node build_pages.mjs
