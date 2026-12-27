@@ -2380,10 +2380,11 @@ async def get_notebook_model(serverapp: Any, notebook_path: str):
 
         offered = get_config().notebook_toolset
         if BACKEND_OF_TOOLSET[offered] != held:
+            toolset_of = {backend: toolset for toolset, backend in BACKEND_OF_TOOLSET.items()}
             raise RuntimeError(
                 f"This Jupyter Server holds its notebooks in {held} rooms and the notebook "
                 f"tools are offered as the {offered} toolset. Set the extension's "
-                f"notebook_toolset (or JUPYTER_MCP_NOTEBOOK_TOOLSET) to notebooks-{held}."
+                f"notebook_toolset (or JUPYTER_MCP_NOTEBOOK_TOOLSET) to {toolset_of[held]}."
             )
     if settings.get("nbmodel_loro_service") is not None:
         return loro_room_notebook(serverapp, notebook_path)
