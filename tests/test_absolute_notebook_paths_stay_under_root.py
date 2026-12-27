@@ -57,3 +57,47 @@ def test_root_itself_is_allowed(tmp_path: Path) -> None:
 
 def test_no_serverapp_is_a_passthrough() -> None:
     assert absolutize_under_root(None, "/anywhere") == "/anywhere"
+
+
+# GHSA-fmmw-x8rg-8rwp: cell_ids() checked the root for relative paths only, so
+# an absolute notebook_path reached its raw open() outside the root.
+
+def _cell_ids_on(monkeypatch, root: Path, notebook_path: str):
+    import asyncio
+    import types
+
+    from jupyter_mcp_server import cell_ids as module
+    from jupyter_mcp_server import utils
+    from jupyter_mcp_server.jupyter_extension import context
+    from jupyter_mcp_server.tools._base import ServerMode
+
+    async def no_model(serverapp, path):
+        return None
+
+    monkeypatch.setattr(utils, "resolve_notebook_path", lambda *a, **k: (notebook_path, None))
+    monkeypatch.setattr(utils, "get_notebook_model", no_model)
+    monkeypatch.setattr(
+        context, "get_server_context", lambda: types.SimpleNamespace(serverapp=_App(root))
+    )
+    return asyncio.run(
+        module.cell_ids(mode=ServerMode.JUPYTER_SERVER, contents_manager=object())
+    )
+
+
+def test_cell_ids_refuses_an_absolute_path_outside_the_root(
+    monkeypatch, tmp_path: Path, tmp_path_factory
+) -> None:
+    root = tmp_path_factory.mktemp("root")
+    outside = tmp_path / "secret.ipynb"
+    outside.write_text('{"cells": [], "metadata": {}, "nbformat": 4, "nbformat_minor": 5}')
+    with pytest.raises(ValueError, match="outside"):
+        _cell_ids_on(monkeypatch, root, str(outside))
+
+
+def test_cell_ids_reads_an_absolute_path_inside_the_root(monkeypatch, tmp_path: Path) -> None:
+    import nbformat
+
+    nb = nbformat.v4.new_notebook(cells=[nbformat.v4.new_code_cell("1", id="a1")])
+    path = tmp_path / "nb.ipynb"
+    path.write_text(nbformat.writes(nb))
+    assert _cell_ids_on(monkeypatch, tmp_path, str(path)) == ["a1"]

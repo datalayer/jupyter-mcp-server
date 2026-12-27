@@ -29,7 +29,6 @@ cell in the name of safety, which is the whole failure this exists to prevent.
 from __future__ import annotations
 
 import logging
-from pathlib import Path
 from typing import Any
 
 from jupyter_mcp_server.results import add_meta, note_cell
@@ -94,7 +93,9 @@ async def cell_ids(
 
         serverapp = get_server_context().serverapp
         notebook_path, _ = resolve_notebook_path(notebook_manager, notebook_name)
-        if serverapp and not Path(notebook_path).is_absolute():
+        # Absolute paths too: one inside the root passes, one outside is
+        # refused before the raw open() below (GHSA-fmmw-x8rg-8rwp).
+        if serverapp:
             notebook_path = absolutize_under_root(serverapp, notebook_path)
         if serverapp:
             model = await get_notebook_model(serverapp, notebook_path)
