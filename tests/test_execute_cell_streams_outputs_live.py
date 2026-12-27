@@ -103,7 +103,18 @@ def scratch(tmp_path) -> Scratch:
         go=tmp_path / "go.flag",
         second_printed=tmp_path / "second.flag",
     )
-    (CONTENT_DIR / notebook_file).unlink(missing_ok=True)
+    # On Windows the server can still have the notebook open for its final
+    # save after an interrupt. Only retry a sharing violation (WinError 32).
+    path = CONTENT_DIR / notebook_file
+    deadline = time.monotonic() + 2
+    while True:
+        try:
+            path.unlink(missing_ok=True)
+            break
+        except PermissionError as error:
+            if getattr(error, "winerror", None) != 32 or time.monotonic() >= deadline:
+                raise
+            time.sleep(0.1)
 
 
 def _assembled(tag: str) -> str:
