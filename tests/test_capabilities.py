@@ -478,6 +478,6 @@ class TestOneExtensionActingOnAnothersTool:
         machines should build the same server."""
         import inspect
 
-        from reactor_mcp_server import extension as foundation
+        from jupyter_mcp_server import extensions
 
-        assert "sorted(" in inspect.getsource(foundation.load_extensions)
+        assert "sorted(" in inspect.getsource(extensions._installed_extensions)

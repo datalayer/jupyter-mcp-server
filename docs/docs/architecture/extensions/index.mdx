@@ -102,6 +102,26 @@ my-extension = "my_package:MyExtension"
 
 Being installed is all it takes. The server discovers extensions at startup.
 
+That holds for a `JupyterMCPExtension`. The entry-point group is shared with
+every `reactor_mcp_server` host, so a package installed beside this server can
+publish extensions written for another one: `loro-sync`, a dependency of this
+server, publishes four, and their tools need a room server a Jupyter MCP
+server does not have. An extension that is a plain `McpExtension` is therefore
+left out unless `JUPYTER_MCP_EXTENSIONS` names it:
+
+| `JUPYTER_MCP_EXTENSIONS` | What is registered |
+| --- | --- |
+| unset or empty | this server's own tools, and every installed `JupyterMCPExtension` |
+| `sandboxes,loro-sync-documents` | this server's own tools, and exactly the entry points named, whatever their class |
+
+The names are entry-point names, separated by commas. A value that is set is
+the whole list: an installed `JupyterMCPExtension` it does not name is left
+out too.
+
+An extension that is passed over is not built. The server reads what the entry
+point says it is — the class itself, or the return annotation of a factory
+function — and only calls a factory that does not say.
+
 ### The hooks
 
 | Hook | For |
@@ -314,8 +334,8 @@ server rather than about MCP.
 
 | Method | What it does |
 | --- | --- |
-| `discover()` | Registers `CoreToolsExtension`, then every entry point on `reactor.mcp.extensions`, sorted by name. `JUPYTER_MCP_EXTENSIONS` narrows it to the names it lists. |
-| `register(extension)` | Adds one to the platform. Any `McpExtension` is welcome, not only a `JupyterMCPExtension`. |
+| `discover()` | Registers `CoreToolsExtension`, then the entry points on `reactor.mcp.extensions`, sorted by name: every `JupyterMCPExtension`, or exactly the names `JUPYTER_MCP_EXTENSIONS` lists, whatever their class. |
+| `register(extension)` | Adds one to the platform. Any `McpExtension` is welcome, not only a `JupyterMCPExtension`: registering one is asking for it. |
 | `get(name)` | One registered extension by manifest name — `None` when it is not installed, which is an ordinary configuration. |
 | `tools()` | Every tool on offer, extensions applied. |
 | `register_tools(mcp, once=…)` | Puts them on a server, runs each extension's `on_server`, and starts the platform. |
@@ -494,7 +514,9 @@ registry = getattr(extension, "sandboxes", None)
 
 Nothing in this repository knows the difference between an extension shipped
 alongside it and one installed from elsewhere — which is the point of the
-entry-point group. The Datalayer gateway is the worked example of the far
+entry-point group. What it does tell apart is a `JupyterMCPExtension` from an
+extension written for another host, which loads when it is
+[named](#writing-one). The Datalayer gateway is the worked example of the far
 side: it publishes three extensions on the same group and, between them,
 
 - **offers** its own tools (spaces, the content catalogue, snapshots,

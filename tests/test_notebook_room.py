@@ -607,3 +607,30 @@ async def test_yjs_is_chosen_with_the_notebooks_yjs_toolset(rooms, monkeypatch):
     assert made == [(f"{rooms.base_url}/notebook/{PATH}?token=writer", "yjs"), "closed"]
     # A Yjs connection lasts one call: nothing is kept, no Loro room is joined.
     assert not kept and rooms.admissions == []
+
+
+@pytest.mark.asyncio
+async def test_a_room_that_fails_to_close_does_not_keep_the_others_open():
+    """Stopping the server leaves every room, also after one that raised."""
+    left: list[str] = []
+
+    class Room:
+        def __init__(self, name: str, error: Exception | None = None) -> None:
+            self.name, self.error = name, error
+            self.loop = asyncio.get_running_loop()
+
+        async def close(self) -> None:
+            if self.error is not None:
+                raise self.error
+            left.append(self.name)
+
+    manager = NotebookManager()
+    manager._rooms = {
+        (SERVER_URL, "a.ipynb", "x"): Room("a", RuntimeError("the socket was already gone")),
+        (SERVER_URL, "b.ipynb", "x"): Room("b"),
+    }
+
+    await manager.close_rooms()
+
+    assert left == ["b"]
+    assert manager._rooms == {}

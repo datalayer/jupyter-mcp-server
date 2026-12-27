@@ -451,6 +451,10 @@ that serves it, not here. It is the same entry-point group: nothing about this
 repository knows the difference between an extension shipped alongside it and
 one installed from elsewhere, which is the point of the group.
 
+The group is also read by other `reactor_mcp_server` hosts, so an installed
+package may publish extensions that are not `JupyterMCPExtension`s. Those are
+registered only when `JUPYTER_MCP_EXTENSIONS` names them.
+
 How both are implemented, with the diagrams: [Extensions](extensions/index.mdx).
 
 `extensions/` also holds packaging that is not Python — the MCPB bundle for one-click

@@ -15,6 +15,7 @@ import nbformat
 from jupyter_core.utils import ensure_async
 from jupyter_server_client import JupyterServerClient, NotFoundError
 
+from jupyter_mcp_server.config import NOTEBOOKS_YJS
 from jupyter_mcp_server.hooks import HookEvent, HookRegistry
 from jupyter_mcp_server.models import Notebook, NotebookWindow
 from jupyter_mcp_server.notebook_manager import NotebookManager
@@ -410,11 +411,14 @@ class UseNotebookTool(BaseTool):
 
         # A pre-5 collaboration server applies an in-place scalar write to a cell
         # as a deletion of that key, so execute_cell's execution_count never
-        # reaches the saved notebook and nbformat then rejects it.
+        # reaches the saved notebook and nbformat then rejects it. That is
+        # about Yjs rooms: a notebook opened in a Loro room does not go through
+        # jupyter-collaboration, whatever version the document server has.
         if (
             mode == ServerMode.MCP_SERVER
             and document_server_client is not None
             and config.document_provider == "jupyter"
+            and config.notebook_toolset == NOTEBOOKS_YJS
         ):
             outdated = _outdated_collaboration_warning(
                 document_server_client, config.document_url or config.code_sandbox_url

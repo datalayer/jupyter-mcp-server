@@ -442,22 +442,78 @@ def test_execution_timeout_config():
     assert get_config().execution_timeout == 120
 
 
-def test_jupyter_collaboration_is_a_required_dependency():
-    """jupyter-collaboration must be a hard dependency, not test-only.
-
-    Without it, JUPYTER_SERVER mode has no file_id_manager, so insert_cell,
-    overwrite_cell_source, execute_cell and insert_execute_code_cell all fail
-    with "file_id_manager not available in serverapp" on a plain install
-    (see #259).
-    """
+def _requirements(name: str) -> list:
     import importlib.metadata as metadata
 
     from packaging.requirements import Requirement
 
-    requires = metadata.requires("jupyter_mcp_server") or []
-    matching = [Requirement(r) for r in requires if Requirement(r).name == "jupyter-collaboration"]
+    requires = [Requirement(each) for each in metadata.requires("jupyter_mcp_server") or []]
+    return [each for each in requires if each.name == name]
+
+
+def test_the_loro_default_needs_nothing_from_an_extra():
+    """What the default toolset opens notebooks with is installed with the package.
+
+    A plain install once left JUPYTER_SERVER mode without what its notebook
+    tools needed: insert_cell, overwrite_cell_source, execute_cell and
+    insert_execute_code_cell failed with "file_id_manager not available in
+    serverapp" (see #259). The default is `notebooks-loro` now: the rooms of
+    jupyter-server-nbmodel, which name a notebook by its path when there is no
+    file id service. Those rooms have to come with a plain install.
+    """
+    for name in ("jupyter-server-nbmodel", "jupyter-nbmodel-client", "loro-sync", "nbmodel"):
+        matching = _requirements(name)
+        assert matching, f"{name} is missing from the distribution's requirements"
+        assert any(each.marker is None for each in matching), (
+            f"{name} must not be gated behind an extra: the default toolset needs it"
+        )
+
+
+def test_jupyter_collaboration_comes_with_the_yjs_extra():
+    """jupyter-collaboration is what `notebooks-yjs` needs, and only that.
+
+    The `yjs` extra carries it, since choosing that toolset is the one reason
+    to want it; a plain install does not. The `test` extra carries it too, so
+    both toolsets are tested.
+    """
+    matching = _requirements("jupyter-collaboration")
 
     assert matching, "jupyter-collaboration is missing from the distribution's requirements"
-    assert all(r.marker is None or not r.marker.evaluate({"extra": "test"}) for r in matching), (
-        "jupyter-collaboration must not be gated behind the 'test' extra"
+    assert all(each.marker is not None for each in matching), (
+        "jupyter-collaboration is installed with the package: the Loro default does not need it"
     )
+    assert any(each.marker.evaluate({"extra": "yjs"}) for each in matching), (
+        "jupyter-collaboration must be installed by the 'yjs' extra"
+    )
+    assert any(each.marker.evaluate({"extra": "test"}) for each in matching), (
+        "jupyter-collaboration must be installed by the 'test' extra: the Yjs toolset is tested"
+    )
+
+
+@pytest.mark.asyncio
+async def test_the_loro_path_does_not_ask_for_a_file_id_manager(monkeypatch):
+    """With Loro rooms and no file id service, the shared notebook is still found.
+
+    `get_notebook_model` is what the editing tools of JUPYTER_SERVER mode call:
+    the "file_id_manager not available in serverapp" of #259 is on its Yjs
+    branch only.
+    """
+    from types import SimpleNamespace
+
+    from jupyter_mcp_server.utils import get_notebook_model
+
+    asked = []
+
+    class _Rooms:
+        def find_room_id(self, path):
+            asked.append(path)
+            return None
+
+    settings = {"nbmodel_collaboration_backend": "loro", "nbmodel_loro_service": _Rooms()}
+    serverapp = SimpleNamespace(web_app=SimpleNamespace(settings=settings), root_dir="/")
+
+    monkeypatch.delenv("JUPYTER_MCP_NOTEBOOK_TOOLSET", raising=False)
+    reset_config()
+    assert get_config().notebook_toolset == "notebooks-loro"
+    assert await get_notebook_model(serverapp, "nb.ipynb") is None
+    assert asked == ["nb.ipynb"]

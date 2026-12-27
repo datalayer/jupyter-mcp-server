@@ -8,6 +8,10 @@ A pre-5 collaboration server applies an in-place scalar write to a cell as a
 deletion of that key, so an executed cell reaches the saved notebook without its
 execution_count. The remote version is read from /lab/api/extensions, and a probe
 that cannot answer leaves the caller silent rather than reporting a healthy server.
+
+This is about the `notebooks-yjs` toolset, which is what every test here sets
+but the last: a notebook opened in a Loro room (`notebooks-loro`, the default)
+does not go through jupyter-collaboration, so the document server is not asked.
 """
 
 from contextlib import asynccontextmanager
@@ -19,7 +23,7 @@ import pytest
 
 from jupyter_mcp_server.__version__ import __version__
 from jupyter_mcp_server import sandbox_client
-from jupyter_mcp_server.config import reset_config, set_config
+from jupyter_mcp_server.config import NOTEBOOKS_LORO, NOTEBOOKS_YJS, reset_config, set_config
 from jupyter_mcp_server.notebook_manager import NotebookManager
 from jupyter_mcp_server.tools._base import ServerMode
 from jupyter_mcp_server.tools.use_notebook_tool import (
@@ -108,14 +112,16 @@ async def _empty_notebook_connection(self):
     A failed preview is reported as a [WARNING] too, which would otherwise
     stand in for the collaboration warning these tests look for.
     """
-    yield SimpleNamespace(
-        as_dict=lambda: {"cells": [], "metadata": {}, "nbformat": 4, "nbformat_minor": 5}
-    )
+    # The preview reads the shared notebook as a sequence of cells: none here.
+    yield []
 
 
-async def _use_notebook(server_client):
+async def _use_notebook(server_client, notebook_toolset=NOTEBOOKS_YJS):
     set_config(
-        document_url=SERVER_URL, code_sandbox_url=SERVER_URL, code_sandbox_token=SERVER_TOKEN
+        document_url=SERVER_URL,
+        code_sandbox_url=SERVER_URL,
+        code_sandbox_token=SERVER_TOKEN,
+        notebook_toolset=notebook_toolset,
     )
     with (
         patch.object(sandbox_client, "create_jupyter_sandbox_client", return_value=FakeKernel()),
@@ -203,3 +209,14 @@ async def test_failed_probe_is_retried_rather_than_cached():
 
     assert ("GET", "/lab/api/extensions") in recovered.http_client.requested
     assert "[WARNING]" in result
+
+
+@pytest.mark.asyncio
+async def test_loro_toolset_does_not_ask_the_document_server():
+    """An older jupyter-collaboration says nothing about a notebook in a Loro room."""
+    server_client = FakeServerClient(extensions=_extensions(OLDER_VERSION))
+
+    result = await _use_notebook(server_client, notebook_toolset=NOTEBOOKS_LORO)
+
+    assert server_client.http_client.requested == []
+    assert "[WARNING]" not in result

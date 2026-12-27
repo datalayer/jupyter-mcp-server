@@ -34,6 +34,13 @@ Each extension:
 * subclasses :class:`JupyterMCPExtension`,
 * describes itself with a :class:`~reactor.PluginManifest`.
 
+The group is shared with every ``reactor_mcp_server`` host, so a package
+installed beside this server may publish extensions that were not written for
+it: plain :class:`~reactor_mcp_server.McpExtension` subclasses. Those are
+registered only when ``JUPYTER_MCP_EXTENSIONS`` names them (see
+:meth:`ExtensionManager.discover`); a :class:`JupyterMCPExtension` needs no
+naming.
+
 The first bundled extension is ``jupyter_mcp_sandboxes`` (see
 ``extensions/sandboxes``), which contributes the sandbox lifecycle tools and
 sandbox-backed execution.
@@ -43,7 +50,9 @@ from __future__ import annotations
 
 import logging
 import os
-from collections.abc import Sequence
+import typing
+from collections.abc import Iterator, Sequence
+from importlib import metadata
 from typing import Any
 
 from reactor_mcp_server import (
@@ -51,7 +60,6 @@ from reactor_mcp_server import (
     McpExtension,
     McpHost,
     ToolSpec,
-    load_extensions,
 )
 
 logger = logging.getLogger(__name__)
@@ -64,8 +72,10 @@ logger = logging.getLogger(__name__)
 EXTENSION_ENTRY_POINT_GROUP = ENTRY_POINT_GROUP
 
 #: Comma-separated entry-point names to load, to the exclusion of everything
-#: else on the group. Unset or empty means every installed extension, which is
-#: what a server should normally do.
+#: else on the group, and whatever kind of extension they are. Unset or empty
+#: means every installed :class:`JupyterMCPExtension`, which is what a server
+#: should normally do: an extension written for another host is on the same
+#: group, and only loads here by being named.
 EXTENSIONS_ENV = "JUPYTER_MCP_EXTENSIONS"
 
 
@@ -123,6 +133,77 @@ class JupyterMCPExtension(McpExtension):
         return []
 
 
+def _declared_extension_class(published: Any) -> type | None:
+    """The extension class an entry point's object promises, without building it.
+
+    A class is its own answer; a factory function answers with its return
+    annotation. ``None`` when neither says, and the only way to know is to
+    call it: a factory annotated ``Any``, or with the base class every
+    extension has, has not said which kind it returns.
+    """
+    if isinstance(published, type):
+        return published
+    try:
+        returned = typing.get_type_hints(published).get("return")
+    except Exception:  # noqa: BLE001 - an annotation that does not resolve says nothing
+        return None
+    if (
+        isinstance(returned, type)
+        and issubclass(returned, McpExtension)
+        and returned is not McpExtension
+    ):
+        return returned
+    return None
+
+
+def _installed_extensions(named: Sequence[str]) -> Iterator[McpExtension]:
+    """The extensions this server registers, of the ones installed.
+
+    With ``named``, exactly those entry points, whatever their class. Without,
+    the :class:`JupyterMCPExtension` ones: an extension that says it is
+    another kind is passed over before it is built, since building one can
+    reach for a backend this server does not have.
+
+    Read in one pass over the group, sorted by entry-point name so two runs on
+    two machines build the same server. One extension failing to load costs
+    that extension, not the server.
+    """
+    wanted = set(named)
+    for entry_point in sorted(
+        metadata.entry_points(group=EXTENSION_ENTRY_POINT_GROUP), key=lambda point: point.name
+    ):
+        if wanted and entry_point.name not in wanted:
+            continue
+        try:
+            published = entry_point.load()
+            if not wanted:
+                declared = _declared_extension_class(published)
+                if declared is not None and not issubclass(declared, JupyterMCPExtension):
+                    logger.debug(
+                        "Extension '%s' is not a JupyterMCPExtension: name it in %s to load it",
+                        entry_point.name,
+                        EXTENSIONS_ENV,
+                    )
+                    continue
+            extension = published() if callable(published) else published
+        except Exception:  # noqa: BLE001 - one plugin never breaks the rest
+            logger.exception("Extension '%s' could not be loaded", entry_point.name)
+            continue
+        if not isinstance(extension, McpExtension):
+            logger.error(
+                "Extension '%s' is not an McpExtension: %r", entry_point.name, extension
+            )
+            continue
+        if not wanted and not isinstance(extension, JupyterMCPExtension):
+            logger.debug(
+                "Extension '%s' is not a JupyterMCPExtension: name it in %s to load it",
+                entry_point.name,
+                EXTENSIONS_ENV,
+            )
+            continue
+        yield extension
+
+
 class ExtensionManager:
     """Discover, register and coordinate :class:`JupyterMCPExtension` plugins.
 
@@ -151,9 +232,9 @@ class ExtensionManager:
         Any :class:`~reactor_mcp_server.McpExtension` is welcome, not only a
         :class:`JupyterMCPExtension`: an extension written for another
         ``reactor_mcp_server`` host contributes tools that are valid here, and
-        refusing it would make the entry-point group this server reads a
-        different group in all but name. The three Jupyter hooks are asked for
-        by name below, so an extension that has none simply has none.
+        whoever registers one, or names it in ``JUPYTER_MCP_EXTENSIONS``, has
+        asked for it. The three Jupyter hooks are asked for by name below, so
+        an extension that has none simply has none.
         """
         if not isinstance(extension, McpExtension):
             raise TypeError(
@@ -177,13 +258,19 @@ class ExtensionManager:
     def discover(self) -> None:
         """Discover extensions published on the entry-point group.
 
-        ``JUPYTER_MCP_EXTENSIONS`` narrows discovery to the entry-point names
-        it lists. What it is for: the tool surface a client sees is whatever
-        happens to be installed beside the server, so an environment carrying
-        an extra extension answers differently from a bare one — which is a
-        problem when the answer has to be reproducible, as it does for the
-        generated reference in ``docs/sourcey``. Unset, every installed
-        extension loads, which is what a server should normally do.
+        Unset, ``JUPYTER_MCP_EXTENSIONS`` leaves this to the extensions
+        themselves: every installed :class:`JupyterMCPExtension` is
+        registered, and nothing else. The group is the foundation's, so a
+        dependency may publish extensions written for another host on it —
+        ``loro-sync`` publishes four, whose tools need a room server this one
+        does not have — and those would otherwise land on every Jupyter MCP
+        server that merely has the package installed.
+
+        Set, it is the whole answer: exactly the entry-point names it lists
+        are registered, whatever their class, and nothing else. That is how a
+        plain :class:`~reactor_mcp_server.McpExtension` is asked for, and how
+        a tool surface is pinned where it has to be reproducible, as for the
+        generated reference in ``docs/sourcey``.
 
         Load order no longer decides anything: an extension that acts on
         another's tool says so with
@@ -209,10 +296,7 @@ class ExtensionManager:
             for part in (os.environ.get(EXTENSIONS_ENV) or "").split(",")
             if part.strip()
         ]
-        # `load_extensions` reads the entry points sorted( ) by name, so two
-        # runs on two machines build the same server. Not for precedence any
-        # more — extending a tool is declared, not raced for.
-        for extension in load_extensions(allowed or None):
+        for extension in _installed_extensions(allowed):
             try:
                 self.register(extension)
             except Exception:

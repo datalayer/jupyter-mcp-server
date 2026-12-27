@@ -412,10 +412,18 @@ class TestTheExtensionsPage:
         stay true."""
         import inspect
 
-        from jupyter_mcp_server.extensions import ExtensionManager
+        from jupyter_mcp_server import extensions
 
         assert "name order" in page
-        assert "sorted(" in inspect.getsource(ExtensionManager.discover)
+        assert "sorted(" in inspect.getsource(extensions._installed_extensions)
+
+    def test_it_says_which_extensions_load_without_being_named(self, page):
+        """A plain `McpExtension` is left out unless the variable names it:
+        the page names the variable the code reads."""
+        from jupyter_mcp_server.extensions import EXTENSIONS_ENV
+
+        assert EXTENSIONS_ENV in page
+        assert "every installed `JupyterMCPExtension`" in page
 
     def test_the_class_it_tells_you_to_subclass_exists(self, page):
         from jupyter_mcp_server.extensions import JupyterMCPExtension

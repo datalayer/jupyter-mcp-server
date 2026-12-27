@@ -42,6 +42,9 @@ class _Notebooks:
     def __contains__(self, name):
         return False
 
+    async def close_rooms(self):
+        pass
+
 
 class _Extension:
     def stop(self):

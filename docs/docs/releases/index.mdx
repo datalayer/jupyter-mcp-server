@@ -44,6 +44,13 @@ one JupyterLab and the Datalayer notebooks are in, and stays in it.
   notifications no longer hold a second connection per notebook.
 - **A view-only room refuses edits.** When the credential may only view a
   notebook, an editing tool fails saying so, instead of an edit the room drops.
+- **Only Jupyter extensions load by themselves.** An installed extension is
+  registered when it is a `JupyterMCPExtension`. A plain `McpExtension`, written
+  for another `reactor_mcp_server` host, is registered only when
+  `JUPYTER_MCP_EXTENSIONS` names its entry point. `loro-sync`, which this server
+  now depends on, publishes four such extensions (documents, decks, spreadsheets,
+  notebooks in rooms of a room server): they stay off a Jupyter MCP server unless
+  asked for.
 
 ### Choosing Yjs
 
@@ -92,6 +99,7 @@ working on the notebook on the same backend, then call the tool again.
 | Yjs rooms of `jupyter-collaboration`, always | Loro rooms by default; Yjs with `--notebook-toolset notebooks-yjs` and the `yjs` extra |
 | `jupyter-collaboration`, `pycrdt` installed with the package | in the `yjs` extra |
 | `jupyter-server-nbmodel` any version on the Jupyter Server | 0.3.0 or later |
+| every installed extension on `reactor.mcp.extensions` registered | every installed `JupyterMCPExtension`; any other `McpExtension` only when `JUPYTER_MCP_EXTENSIONS` names it |
 | a room that did not open read as an error about syncing | a refusal names its close code; `4009` is reported as "open elsewhere" |
 
 There is no automatic fallback from one backend to the other.

@@ -853,13 +853,21 @@ class NotebookManager:
             self._rooms.pop(key).discard()
 
     async def close_rooms(self) -> None:
-        """Leave every notebook room: when the server stops."""
+        """Leave every notebook room: when the server stops.
+
+        A room that fails to close is already left behind (its client is
+        dropped before the close is awaited), so the failure is logged and the
+        rooms after it are still left: the server is stopping either way.
+        """
         rooms, self._rooms = list(self._rooms.values()), {}
         for room in rooms:
-            if room.loop is _running_loop():
-                await room.close()
-            else:
-                room.discard()
+            try:
+                if room.loop is _running_loop():
+                    await room.close()
+                else:
+                    room.discard()
+            except Exception:  # noqa: BLE001 - one room never keeps the others open
+                logger.warning("A notebook room did not close cleanly", exc_info=True)
 
     def ensure_bound_to_caller(self, name: str) -> None:
         """Refuse a notebook's kernel to a caller with another credential.
