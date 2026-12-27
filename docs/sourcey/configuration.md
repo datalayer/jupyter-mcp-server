@@ -11,7 +11,7 @@ All runtime settings live on the `JupyterMCPConfig` pydantic model ([`jupyter_mc
 | --- | --- | --- | --- |
 | `transport` | str | `"stdio"` | The transport to use for the MCP server |
 | `document_provider` | str | `"jupyter"` | Which backend holds the notebook documents: 'jupyter' or 'datalayer' |
-| `notebook_toolset` | str | `"notebooks-loro"` | The toolset the notebook tools are offered in, which is also how the shared notebooks are opened: 'notebooks-loro' (default), the Loro rooms of jupyter-server-nbmodel on a Jupyter server and of spacer on Datalayer, or 'notebooks-yjs', the Yjs rooms of jupyter-collaboration. It must be the one the document server holds the notebook in. |
+| `notebook_toolset` | str | `"notebooks"` | The toolset the notebook tools are offered in, which is also how the shared notebooks are opened: 'notebooks' (default), the Loro rooms of jupyter-server-nbmodel on a Jupyter server and of spacer on Datalayer, or 'notebooks-yjs', the Yjs rooms of jupyter-collaboration. It must be the one the document server holds the notebook in. |
 | `code_sandbox_url` | str | `"http://localhost:8888"` | The code sandbox URL to use, or 'local' for direct serverapp access |
 | `start_new_code_sandbox` | bool | `false` | Start a new code sandbox or use an existing one |
 | `code_sandbox_id` | str \| None | `None` | The kernel ID to use |

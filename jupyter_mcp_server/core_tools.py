@@ -47,18 +47,17 @@ logger = logging.getLogger(__name__)
 
 
 def core_toolset() -> str:
-    """The toolset this server's own tools belong to: ``notebooks-loro`` or
+    """The toolset this server's own tools belong to: ``notebooks`` or
     ``notebooks-yjs``, the one this server is set to (``--notebook-toolset``,
-    ``JUPYTER_MCP_NOTEBOOK_TOOLSET``; ``notebooks-loro`` when nothing says).
+    ``JUPYTER_MCP_NOTEBOOK_TOOLSET``; ``notebooks`` when nothing says).
 
     The name is the choice of how the shared notebooks are opened, so a
     server offers the one that is true of it and not the other: the document
     server holds a notebook in Loro or in Yjs, and tools offered under the
-    other name would be refused the room on their first call. There is no
-    bare ``notebooks``.
+    other name would be refused the room on their first call.
 
     A client that wants nothing else asks for it by name —
-    ``/mcp?only=notebooks-loro`` — and one that says nothing gets it, because
+    ``/mcp?only=notebooks`` — and one that says nothing gets it, because
     a Jupyter MCP server without the notebook tools is not what anybody
     connected for.
     """
@@ -69,7 +68,7 @@ def core_toolset() -> str:
 
 #: What each toolset says of itself to a client choosing one.
 _DESCRIPTIONS = {
-    "notebooks-loro": (
+    "notebooks": (
         "Read, edit and run notebooks on a Jupyter server or a code sandbox. "
         "The shared notebooks are opened in Loro rooms."
     ),

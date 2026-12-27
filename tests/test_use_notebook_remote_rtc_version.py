@@ -10,7 +10,7 @@ execution_count. The remote version is read from /lab/api/extensions, and a prob
 that cannot answer leaves the caller silent rather than reporting a healthy server.
 
 This is about the `notebooks-yjs` toolset, which is what every test here sets
-but the last: a notebook opened in a Loro room (`notebooks-loro`, the default)
+but the last: a notebook opened in a Loro room (`notebooks`, the default)
 does not go through jupyter-collaboration, so the document server is not asked.
 """
 
@@ -23,7 +23,7 @@ import pytest
 
 from jupyter_mcp_server.__version__ import __version__
 from jupyter_mcp_server import sandbox_client
-from jupyter_mcp_server.config import NOTEBOOKS_LORO, NOTEBOOKS_YJS, reset_config, set_config
+from jupyter_mcp_server.config import NOTEBOOKS, NOTEBOOKS_YJS, reset_config, set_config
 from jupyter_mcp_server.notebook_manager import NotebookManager
 from jupyter_mcp_server.tools._base import ServerMode
 from jupyter_mcp_server.tools.use_notebook_tool import (
@@ -216,7 +216,7 @@ async def test_loro_toolset_does_not_ask_the_document_server():
     """An older jupyter-collaboration says nothing about a notebook in a Loro room."""
     server_client = FakeServerClient(extensions=_extensions(OLDER_VERSION))
 
-    result = await _use_notebook(server_client, notebook_toolset=NOTEBOOKS_LORO)
+    result = await _use_notebook(server_client, notebook_toolset=NOTEBOOKS)
 
     assert server_client.http_client.requested == []
     assert "[WARNING]" not in result

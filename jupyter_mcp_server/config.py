@@ -8,25 +8,25 @@ from code_sandboxes import normalize_variant
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 #: The two names the notebook tools are offered under. The name is the choice
-#: of how the shared notebooks are held: `notebooks-loro` opens them in Loro
-#: rooms, `notebooks-yjs` in the Yjs rooms of jupyter-collaboration. One of
-#: the two holds a notebook at a time: a server on the other one is refused
-#: the room (close code 4009). There is no bare `notebooks`.
-NOTEBOOKS_LORO = "notebooks-loro"
+#: of how the shared notebooks are held: `notebooks`, the default, opens them
+#: in Loro rooms, `notebooks-yjs` in the Yjs rooms of jupyter-collaboration.
+#: One of the two holds a notebook at a time: a server on the other one is
+#: refused the room (close code 4009).
+NOTEBOOKS = "notebooks"
 NOTEBOOKS_YJS = "notebooks-yjs"
-NOTEBOOK_TOOLSETS = (NOTEBOOKS_LORO, NOTEBOOKS_YJS)
+NOTEBOOK_TOOLSETS = (NOTEBOOKS, NOTEBOOKS_YJS)
 #: Environment variable naming the notebook toolset, one of the two above.
 NOTEBOOK_TOOLSET_ENV = "JUPYTER_MCP_NOTEBOOK_TOOLSET"
 #: What jupyter-nbmodel-client calls the backend of each toolset.
-BACKEND_OF_TOOLSET = {NOTEBOOKS_LORO: "loro", NOTEBOOKS_YJS: "yjs"}
+BACKEND_OF_TOOLSET = {NOTEBOOKS: "loro", NOTEBOOKS_YJS: "yjs"}
 
 
 def known_notebook_toolset(value: str) -> str:
     """`value` when it names a notebook toolset; a `ValueError` naming the two
-    otherwise. Nothing else is accepted: not `notebooks`, not `loro`."""
+    otherwise. Nothing else is accepted: not `loro`, not `yjs`."""
     if value not in NOTEBOOK_TOOLSETS:
         raise ValueError(
-            f"There is no {value!r} notebook toolset: choose {NOTEBOOKS_LORO!r} "
+            f"There is no {value!r} notebook toolset: choose {NOTEBOOKS!r} "
             f"(Loro rooms, the default) or {NOTEBOOKS_YJS!r} (Yjs rooms)."
         )
     return value
@@ -71,12 +71,12 @@ class JupyterMCPConfig(BaseModel):
     notebook_toolset: str = Field(
         # Read from the environment when the config is built, so the Jupyter
         # extension and embedding hosts follow it without a flag of their own.
-        default_factory=lambda: os.environ.get(NOTEBOOK_TOOLSET_ENV) or NOTEBOOKS_LORO,
+        default_factory=lambda: os.environ.get(NOTEBOOK_TOOLSET_ENV) or NOTEBOOKS,
         # What the environment names is checked like a value passed in.
         validate_default=True,
         description=(
             "The toolset the notebook tools are offered in, which is also how the "
-            "shared notebooks are opened: 'notebooks-loro' (default), the Loro rooms "
+            "shared notebooks are opened: 'notebooks' (default), the Loro rooms "
             "of jupyter-server-nbmodel on a Jupyter server and of spacer on Datalayer, "
             "or 'notebooks-yjs', the Yjs rooms of jupyter-collaboration. It must be "
             "the one the document server holds the notebook in."

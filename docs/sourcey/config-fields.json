@@ -17,8 +17,8 @@
   {
    "name": "notebook_toolset",
    "type": "<class 'str'>",
-   "default": "notebooks-loro",
-   "description": "The toolset the notebook tools are offered in, which is also how the shared notebooks are opened: 'notebooks-loro' (default), the Loro rooms of jupyter-server-nbmodel on a Jupyter server and of spacer on Datalayer, or 'notebooks-yjs', the Yjs rooms of jupyter-collaboration. It must be the one the document server holds the notebook in."
+   "default": "notebooks",
+   "description": "The toolset the notebook tools are offered in, which is also how the shared notebooks are opened: 'notebooks' (default), the Loro rooms of jupyter-server-nbmodel on a Jupyter server and of spacer on Datalayer, or 'notebooks-yjs', the Yjs rooms of jupyter-collaboration. It must be the one the document server holds the notebook in."
   },
   {
    "name": "code_sandbox_url",

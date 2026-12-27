@@ -325,7 +325,7 @@ for that kernel, `use_notebook` creates one so JupyterLab can find it. Pass
 
 In MCP_SERVER mode `NotebookConnection` hands a tool the notebook's shared
 document, so cell edits land in the same document the user's JupyterLab is
-showing. With the default toolset, `notebooks-loro`, that is a `NotebookRoom`
+showing. With the default toolset, `notebooks`, that is a `NotebookRoom`
 the notebook manager keeps: the room is joined once per notebook and
 credential, a tool call reads it from memory and its writes go out as one
 update, and the notebook watcher listens on the same connection. A room open on
@@ -436,7 +436,7 @@ registered, which is what lets another extension narrow it **by name** instead
 of registering the same name and hoping to load second.
 
 This server's own eighteen tools are offered the same way, by a built-in
-`CoreToolsExtension` in the `notebooks-loro` toolset (`notebooks-yjs` on a
+`CoreToolsExtension` in the `notebooks` toolset (`notebooks-yjs` on a
 server set to Yjs), and one Python extension
 ships in `extensions/`:
 

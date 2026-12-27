@@ -157,20 +157,20 @@ async def eventually(predicate, timeout=5.0):
 
 
 @pytest.mark.asyncio
-async def test_notebooks_loro_is_the_default_and_no_other_name_is_accepted(monkeypatch):
+async def test_notebooks_is_the_default_and_no_other_name_is_accepted(monkeypatch):
     monkeypatch.delenv(NOTEBOOK_TOOLSET_ENV, raising=False)
-    assert JupyterMCPConfig().notebook_toolset == "notebooks-loro"
+    assert JupyterMCPConfig().notebook_toolset == "notebooks"
     assert JupyterMCPConfig().collaboration_backend == "loro"
     assert JupyterMCPConfig(notebook_toolset="notebooks-yjs").collaboration_backend == "yjs"
-    # No alias: the bare name, and the backend's own name, are refused with
-    # the two names there are.
-    for refused in ("notebooks", "loro", "yjs", "automerge"):
-        with pytest.raises(ValueError, match="notebooks-loro.*notebooks-yjs"):
+    # No alias: a name that says Loro, and the backend's own name, are
+    # refused with the two names there are.
+    for refused in ("notebooks-loro", "loro", "yjs", "automerge"):
+        with pytest.raises(ValueError, match="'notebooks' .*'notebooks-yjs'"):
             JupyterMCPConfig(notebook_toolset=refused)
     monkeypatch.setenv(NOTEBOOK_TOOLSET_ENV, "notebooks-yjs")
     assert JupyterMCPConfig().notebook_toolset == "notebooks-yjs"
-    monkeypatch.setenv(NOTEBOOK_TOOLSET_ENV, "notebooks")
-    with pytest.raises(ValueError, match="notebooks-loro.*notebooks-yjs"):
+    monkeypatch.setenv(NOTEBOOK_TOOLSET_ENV, "notebooks-loro")
+    with pytest.raises(ValueError, match="'notebooks' .*'notebooks-yjs'"):
         JupyterMCPConfig()
 
 

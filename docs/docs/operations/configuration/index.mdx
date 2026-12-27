@@ -52,15 +52,15 @@ backend their side runs.
 
 | Notebook toolset | Rooms | Configuration |
 |----------|-------------|---------------|
-| **notebooks-loro** (default) | Loro: `jupyter-server-nbmodel` 0.3.0 or later on a Jupyter Server; spacer on Datalayer | `--notebook-toolset notebooks-loro` |
+| **notebooks** (default) | Loro: `jupyter-server-nbmodel` 0.3.0 or later on a Jupyter Server; spacer on Datalayer | `--notebook-toolset notebooks` |
 | **notebooks-yjs** | Yjs: `jupyter-collaboration` on a Jupyter Server | `pip install "jupyter-mcp-server[yjs]"`, `--notebook-toolset notebooks-yjs` |
 
-There is no `notebooks` toolset and no other value: the server refuses to start
-with anything but these two names. A server offers the one it is set to, so on
-a host that serves toolsets by URL, `/mcp?only=notebooks-loro` is the notebook
+There is no other value: the server refuses to start with anything but these
+two names. A server offers the one it is set to, so on
+a host that serves toolsets by URL, `/mcp?only=notebooks` is the notebook
 tools of a server on Loro, and `notebooks-yjs` those of a server on Yjs.
 
-With `notebooks-loro` the server joins a notebook's room when the notebook is first used
+With `notebooks` the server joins a notebook's room when the notebook is first used
 and keeps it until `unuse_notebook` or shutdown. A tool call reads the notebook
 from memory and sends what it writes as one update.
 
@@ -127,7 +127,7 @@ For deployments requiring granular control over document storage and code sandbo
 |----------|-------------|---------|---------|
 | `START_NEW_CODE_SANDBOX` | Create new code sandbox vs use existing | `true` / `false` | `false` |
 | `DOCUMENT_PROVIDER` | Which backend holds the notebook documents | `jupyter` / `datalayer` | `jupyter` |
-| `JUPYTER_MCP_NOTEBOOK_TOOLSET` | The toolset the notebook tools are in, which is how the shared notebooks are held: Loro rooms, or the Yjs rooms of `jupyter-collaboration` | `notebooks-loro` / `notebooks-yjs` | `notebooks-loro` |
+| `JUPYTER_MCP_NOTEBOOK_TOOLSET` | The toolset the notebook tools are in, which is how the shared notebooks are held: Loro rooms, or the Yjs rooms of `jupyter-collaboration` | `notebooks` / `notebooks-yjs` | `notebooks` |
 | `TRANSPORT` | Transport method for MCP | `stdio` / `streamable-http` | `stdio` |
 | `PORT` | Port for streamable HTTP transport | `4040` | `4040` |
 | `RECONNECT_INTERVAL` | Seconds before retrying a dropped kernel WebSocket connection. `0` disables auto-reconnect. | `5` | `0` |
@@ -329,8 +329,8 @@ Options:
   --transport [stdio|streamable-http]  Transport type (default: stdio)
   --document-provider [jupyter|datalayer]
                                       Document backend holding the notebooks (default: jupyter)
-  --notebook-toolset [notebooks-loro|notebooks-yjs]
-                                      The notebook toolset, which is how the shared notebooks are held (default: notebooks-loro)
+  --notebook-toolset [notebooks|notebooks-yjs]
+                                      The notebook toolset, which is how the shared notebooks are held (default: notebooks)
   --jupyterlab BOOLEAN               Enable JupyterLab mode (default: true)
   --code-sandbox-url TEXT                  Runtime URL for kernel operations (default: None)
   --code-sandbox-token TEXT                Runtime authentication token (default: None)

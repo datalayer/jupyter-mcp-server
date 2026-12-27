@@ -203,7 +203,7 @@ def server_callback(
             envvar="JUPYTER_MCP_NOTEBOOK_TOOLSET",
             help=(
                 "The toolset the notebook tools are offered in, which is also how "
-                "the shared notebooks are opened. `notebooks-loro` (the default) "
+                "the shared notebooks are opened. `notebooks` (the default) "
                 "joins the Loro rooms of jupyter-server-nbmodel on a Jupyter Server "
                 "and of spacer on Datalayer. `notebooks-yjs` joins the Yjs rooms of "
                 "jupyter-collaboration. It must be the one the document server "
@@ -529,7 +529,7 @@ def start_command(
             envvar="JUPYTER_MCP_NOTEBOOK_TOOLSET",
             help=(
                 "The toolset the notebook tools are offered in, which is also how "
-                "the shared notebooks are opened. `notebooks-loro` (the default) "
+                "the shared notebooks are opened. `notebooks` (the default) "
                 "joins the Loro rooms of jupyter-server-nbmodel on a Jupyter Server "
                 "and of spacer on Datalayer. `notebooks-yjs` joins the Yjs rooms of "
                 "jupyter-collaboration. It must be the one the document server "
