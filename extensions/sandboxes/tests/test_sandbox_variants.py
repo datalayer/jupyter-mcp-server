@@ -402,7 +402,8 @@ async def test_launch_sandbox_defaults_to_configured_non_jupyter_variant():
 
 
 @pytest.mark.asyncio
-async def test_launch_sandbox_defaults_to_eval_for_jupyter_configured_variant():
+async def test_launch_sandbox_never_falls_back_to_eval_for_jupyter_configured_variant():
+    """No variant and SANDBOX_VARIANT=jupyter-server: refused, never an implicit eval (GHSA-qqgh-px6p-h8fm)."""
     extension = SandboxesExtension()
     fake_context = type("FakeContext", (), {"mode": ServerMode.MCP_SERVER})()
 
@@ -419,17 +420,20 @@ async def test_launch_sandbox_defaults_to_eval_for_jupyter_configured_variant():
         ) as mock_execute,
     ):
         tools = _tools_of(extension)
-        await tools["launch_sandbox"](sandbox_name="my_sandbox")
+        with pytest.raises(PermissionError, match="no sandbox variant is configured"):
+            await tools["launch_sandbox"](sandbox_name="my_sandbox")
 
-    assert mock_execute.await_args.kwargs["variant"] == "eval"
+    mock_execute.assert_not_awaited()
 
 
 @pytest.mark.asyncio
 async def test_launch_sandbox_kaggle_variant_forwards_code_sandbox_fields():
+    """With the jupyter.connect capability the operator enabled, the caller's endpoint fields are forwarded."""
     extension = SandboxesExtension()
     fake_context = type("FakeContext", (), {"mode": ServerMode.MCP_SERVER})()
 
     with (
+        patch("jupyter_mcp_sandboxes.extension.capabilities_enabled", lambda name: True),
         patch("jupyter_mcp_sandboxes.extension.ServerContext.get_instance", return_value=fake_context),
         patch(
             "jupyter_mcp_sandboxes.extension.get_config",
