@@ -94,6 +94,12 @@ def upstream():
         code_sandbox_url=f"http://127.0.0.1:{server.server_address[1]}",
         code_sandbox_token=ADMIN_TOKEN,
     )
+    # Other tests drop the singleton (`ServerContext._instance = None`), which
+    # strands the instance the server module holds: reset that one, or it keeps
+    # a client pointed at an upstream that is gone.
+    import jupyter_mcp_server.server as server_module
+
+    ServerContext._instance = server_module.server_context
     ServerContext.reset()
     try:
         yield _Upstream

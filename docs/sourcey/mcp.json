@@ -731,7 +731,7 @@
               }
             ],
             "default": null,
-            "description": "Sandbox variant to launch. If omitted, defaults to configured SANDBOX_VARIANT when it is not jupyter-server; otherwise falls back to eval."
+            "description": "Sandbox variant to launch. If omitted, defaults to the configured SANDBOX_VARIANT. The in-process variants (eval, monty) are only available when the operator configured them."
           },
           "timeout": {
             "default": 60,

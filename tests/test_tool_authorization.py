@@ -48,12 +48,11 @@ EVERYTHING = [
 
 def test_every_builtin_tool_has_an_explicit_requirement():
     """A new built-in tool must be given a requirement, not fall to the default."""
-    import asyncio
+    # The server's own tools, as they stood before any extension contributed:
+    # an extension's tools take the unlisted requirement, the strictest one.
+    from jupyter_mcp_server.server import SCAFFOLD_TOOLS
 
-    from jupyter_mcp_server.server import mcp
-
-    names = {tool.name for tool in asyncio.run(mcp.list_tools())}
-    missing = sorted(name for name in names if name not in authz.TOOL_REQUIREMENTS)
+    missing = sorted(name for name in SCAFFOLD_TOOLS if name not in authz.TOOL_REQUIREMENTS)
     assert not missing, f"tools without an authorization requirement: {missing}"
 
 
