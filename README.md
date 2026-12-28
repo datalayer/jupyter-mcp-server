@@ -79,6 +79,11 @@ Personal access tokens keep working, and remain the simpler path for a CLI or a 
 
 [![Loro by default in v2.3.0](https://img.shields.io/badge/%F0%9F%94%80%20Loro%20by%20default%20in-v2.3.0-8E44AD?style=for-the-badge&labelColor=5B2C6F)](https://jupyter-mcp-server.datalayer.tech/releases)
 
+**Jupyter Collaboration Is Broken. We Reproduced It. We Fixed It.** Duplicated cells and
+lost edits, reported for years, are reproduced by a public test with as few as two
+clients; on Loro the same tests end on the right notebook. The figures and the reasons
+are in [the blog post](https://datalayer.ai/blog/2026/12/27/jupyter-notebooks-sync-on-loro).
+
 **Since 2.3.0 notebooks are opened in [Loro](https://loro.dev) rooms.** The server joins
 the room of a notebook once and stays in it: a tool call reads the notebook from memory
 and sends what it writes as one update, instead of connecting for every call.
@@ -96,10 +101,6 @@ and sends what it writes as one update, instead of connecting for every call.
 - **One backend holds a notebook at a time.** A notebook somebody has open on the other
   backend refuses the server with close code `4009` ("open elsewhere"); the tool call
   fails saying so. Close the notebook there, or run both sides on the same backend.
-
-Why Loro, and the figures behind it (what was reproduced on Yjs, how both were measured,
-where each one is faster): read
-[Jupyter Collaboration Is Broken. We Reproduced It. We Fixed It](https://datalayer.ai/blog/2026/12/27/jupyter-notebooks-sync-on-loro).
 
 → [**Release notes**](https://jupyter-mcp-server.datalayer.tech/releases) ·
 [**Notebook toolset**](https://jupyter-mcp-server.datalayer.tech/operations/configuration#notebook-toolset)
