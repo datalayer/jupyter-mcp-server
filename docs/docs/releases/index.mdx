@@ -12,6 +12,14 @@ only. Upgrade with `pip install -U "jupyter-mcp-server>=2"`.
 
 :::
 
+## Jupyter MCP Server 2.3.3
+
+**`connect_to_jupyter` checks it reached a Jupyter server.** The check of
+`/api/status` no longer follows redirects and wants a JSON object back: a URL
+that redirects (to a login page, say) or answers with something else than
+Jupyter's status is refused with a clear error, instead of being taken for a
+running server ([#542](https://github.com/datalayer/jupyter-mcp-server/issues/542)).
+
 ## Jupyter MCP Server 2.3.2
 
 **The default toolset is named `notebooks`.** Releases 2.3.0 and 2.3.1 offered
