@@ -97,6 +97,10 @@ and sends what it writes as one update, instead of connecting for every call.
   backend refuses the server with close code `4009` ("open elsewhere"); the tool call
   fails saying so. Close the notebook there, or run both sides on the same backend.
 
+Why Loro, and the figures behind it (what was reproduced on Yjs, how both were measured,
+where each one is faster): read
+[Jupyter Collaboration Is Broken. We Reproduced It. We Fixed It](https://datalayer.ai/blog/2026/12/27/jupyter-notebooks-sync-on-loro).
+
 → [**Release notes**](https://jupyter-mcp-server.datalayer.tech/releases) ·
 [**Notebook toolset**](https://jupyter-mcp-server.datalayer.tech/operations/configuration#notebook-toolset)
 
