@@ -18,6 +18,20 @@ class ServerMode(str, Enum):
     JUPYTER_SERVER = "jupyter_server"
 
 
+def validate_cell_index(cell_index: int | None, total_cells: int) -> int:
+    """Validate that a cell index is a non-negative 0-based position within range."""
+    if (
+        cell_index is None
+        or isinstance(cell_index, bool)
+        or cell_index < 0
+        or cell_index >= total_cells
+    ):
+        raise ValueError(
+            f"Cell index {cell_index} is out of range. Notebook has {total_cells} cells."
+        )
+    return cell_index
+
+
 class BaseTool(ABC):
     """Abstract base class for all MCP tools.
 

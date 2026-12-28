@@ -40,12 +40,15 @@ def _validate_selector(
     selector: str | None,
     search: str | None,
     cell_type: Literal["code", "markdown", "raw"] | None,
+    limit: int = 0,
 ) -> None:
-    """Reject a selector combined with the other filters, or one that does not parse.
+    """Reject invalid pagination bounds or a selector combined with the other filters.
 
     Done before the notebook is read, so a bad argument fails the same way in
     every server mode and without touching the document.
     """
+    if limit < 0:
+        raise ValueError(f"limit must be >= 0, got {limit}")
     if not selector:
         return
     if search or cell_type is not None:
@@ -104,7 +107,7 @@ class ReadNotebookTool(BaseTool):
             ValueError: selector is combined with search or cell_type, is not valid
                 JSONPath, or selects something other than cells.
         """
-        _validate_selector(selector, search, cell_type)
+        _validate_selector(selector, search, cell_type, limit)
 
         if notebook_name not in notebook_manager:
             return f"Notebook '{notebook_name}' is not connected. All currently connected notebooks: {list(notebook_manager.list_all_notebooks().keys())}"
@@ -143,7 +146,9 @@ class ReadNotebookTool(BaseTool):
         # Index zero is the canonical first page of an empty collection, not a
         # position past it. Let Notebook.format_output render "Notebook is
         # empty" while keeping genuinely advanced offsets out of range.
-        if start_index >= len(notebook) and not (start_index == 0 and len(notebook) == 0):
+        if start_index < 0 or (
+            start_index >= len(notebook) and not (start_index == 0 and len(notebook) == 0)
+        ):
             return f"Start index {start_index} is out of range. Notebook has {len(notebook)} cells."
 
         selected = notebook.select_cell_indices(selector) if selector else None
