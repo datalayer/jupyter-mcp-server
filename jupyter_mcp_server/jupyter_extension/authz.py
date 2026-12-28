@@ -22,8 +22,13 @@ check passes and behaviour is unchanged.
 
 The delegated scopes apply in MCP_SERVER mode too, where there is no Jupyter
 ``Authorizer``: :class:`~jupyter_mcp_server.server.MCPServerWithCORS` checks
-them with :func:`scope_denial_reason` before every tool call and resource read
-(GHSA-g635-4824-3mgr), from the same table.
+them with :func:`scope_denial_reason` before every tool call, resource read
+and prompt (GHSA-g635-4824-3mgr, GHSA-3g5c-39rw-mghw), from the same table.
+Servers a host builds per toolset are the same class
+(:class:`~jupyter_mcp_server.server.ScopedMCPServer`), so the checks travel
+with the tools they lift (GHSA-3rmq-4j45-mgfw). A task is held to the
+requirement of the call that created it (GHSA-gv2m-429j-j3v5), and the
+management routes need :data:`SCOPE_MANAGE` (GHSA-wppc-9r2w-4xc5).
 
 @module jupyter_mcp_server.jupyter_extension.authz
 """
@@ -40,6 +45,9 @@ from jupyter_mcp_server.identity import Identity
 SCOPE_READ = "notebooks:read"
 SCOPE_WRITE = "notebooks:write"
 SCOPE_EXECUTE = "code:execute"
+#: Operating the server itself: ``PUT /api/connect`` and ``DELETE /api/stop``.
+#: No tool needs it; a delegated client is given it only on purpose.
+SCOPE_MANAGE = "server:manage"
 
 
 @dataclass(frozen=True)
@@ -101,6 +109,16 @@ UNLISTED_TOOL_REQUIREMENT = Requirement(
 #: Reading an MCP resource (notebook contents and outputs).
 RESOURCE_READ_REQUIREMENT = _READ_CONTENTS
 
+#: Requirements of the built-in prompts. ``jupyter_cite`` renders cell sources,
+#: which is reading contents exactly as ``read_cell`` does.
+PROMPT_REQUIREMENTS: dict[str, Requirement] = {
+    "jupyter_cite": _READ_CONTENTS,
+}
+
+#: The management routes that change what the server is connected to or stop
+#: it. The loopback, ``Host`` and ``Origin`` checks still apply on top.
+MANAGEMENT_ROUTE_REQUIREMENT = Requirement((("server", "write"),), (SCOPE_MANAGE,))
+
 
 def requirement_for_tool(tool_name: str, arguments: dict[str, Any] | None) -> Requirement:
     """The requirement of one call, taking arguments that widen it into account."""
@@ -113,15 +131,31 @@ def requirement_for_tool(tool_name: str, arguments: dict[str, Any] | None) -> Re
     return requirement
 
 
+def requirement_for_prompt(prompt_name: str) -> Requirement:
+    """The requirement of one prompt. A prompt not listed (an extension's)
+    needs the strongest requirements, as an unlisted tool does."""
+    return PROMPT_REQUIREMENTS.get(prompt_name, UNLISTED_TOOL_REQUIREMENT)
+
+
+def missing_scope(identity: Identity | None, scopes: tuple[str, ...]) -> str | None:
+    """The first of ``scopes`` the caller lacks, or ``None``. O(len(scopes))."""
+    if identity is None or not identity.scopes:
+        return None
+    for scope in scopes:
+        if not identity.has_scope(scope):
+            return scope
+    return None
+
+
 def scope_denial_reason(identity: Identity | None, requirement: Requirement) -> str | None:
     """Which delegated scope the caller lacks, or ``None`` when it has them all.
 
     An unscoped identity (a Jupyter token, ``--mcp-token``) and no identity at
     all keep full authority: nothing was delegated.
     """
-    for scope in requirement.scopes:
-        if identity is not None and not identity.has_scope(scope):
-            return f"the credential does not grant the '{scope}' scope"
+    scope = missing_scope(identity, requirement.scopes)
+    if scope is not None:
+        return f"the credential does not grant the '{scope}' scope"
     return None
 
 

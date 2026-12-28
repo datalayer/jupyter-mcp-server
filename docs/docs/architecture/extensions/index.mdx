@@ -332,6 +332,12 @@ platform: manifests, compatibility, activation events, enablement and disposal
 are all its. What this class adds is the three hooks that are about *this*
 server rather than about MCP.
 
+Its host builds every server as a `ScopedMCPServer`. Each built server checks
+the caller's delegated scopes on tools, resources and prompts, and publishes
+the caller's identity, exactly as the module server does. Passing a host with
+another `server_factory` raises `ValueError`, and `CoreToolsExtension` refuses
+to furnish a server of another class. See [Identity](/security/identity).
+
 | Method | What it does |
 | --- | --- |
 | `discover()` | Registers `CoreToolsExtension`, then the entry points on `reactor.mcp.extensions`, sorted by name: every `JupyterMCPExtension`, or exactly the names `JUPYTER_MCP_EXTENSIONS` lists, whatever their class. |

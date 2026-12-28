@@ -263,12 +263,36 @@ keeps each request acting with the one it arrived with.
 
 ## Using the identity in a tool
 
-The server checks the delegated scopes of every tool call and resource read
-before dispatch, in both modes, from one table: reading tools need
+The server checks the delegated scopes of every tool call, resource read and
+prompt before dispatch, in both modes, from one table: reading tools need
 `notebooks:read`, editing tools `notebooks:write`, running code `code:execute`.
 A tool the table does not list — an extension's own — needs `notebooks:write`
 and `code:execute`, so a restricted client cannot call it until its
 requirement is declared. An unscoped identity passes every check.
+
+- **Prompts.** `prompts/get` for `jupyter_cite` returns cell sources, so it
+  needs what `read_cell` needs: `notebooks:read`, and in extension mode
+  Jupyter's `contents:read` permission. The check runs before the prompt
+  renders, so a refused caller is not told which notebooks are connected. A
+  prompt the table does not list needs the strongest requirement, as an
+  unlisted tool does.
+- **Tasks.** A task belongs to the principal that created it: the user *and*
+  the client (`Identity.username` and `Identity.client_id`). `tasks/list`,
+  `tasks/get`, `tasks/result` and `tasks/cancel` answer it only to that
+  principal, and only while its credential still holds the scopes the task's
+  tool needed. Anyone else gets `No such task`, the same answer as for an id
+  that never existed. Idempotency keys are per principal, and the tool's
+  scopes are checked before a key is looked up or a task is created.
+- **Built servers.** A server a host builds per toolset
+  (`ExtensionManager().host.build()`, served by `create_mcp_app`) is a
+  `ScopedMCPServer`: it applies the same checks to the tools, resources and
+  prompts lifted onto it, and its application installs `IdentityMiddleware`,
+  so the caller's own forwarded credential reaches Jupyter rather than the
+  configured token. `ExtensionManager` refuses a host built with another
+  `server_factory`.
+
+Every check reads the identity already set for the request and compares
+scopes. It makes no network call and takes constant time.
 
 A tool that needs a finer decision reads the identity itself:
 

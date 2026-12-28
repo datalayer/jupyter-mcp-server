@@ -178,3 +178,77 @@ def test_a_prefix_does_not_skip_the_noauth_refusal(monkeypatch, mount):
     r = _prefixed_client(mount=mount).request("PUT", "/prefix/api/connect", json=CONNECT_BODY)
     assert r.status_code == HTTPStatus.FORBIDDEN
     assert r.json()["error"] == "management_token_required"
+
+
+# Delegated tokens (GHSA-wppc-9r2w-4xc5): a valid token is not an operator's
+# token. A scoped one needs the management scope; an unscoped one (--mcp-token,
+# a platform's personal access token) is the operator's and keeps working.
+
+class _ScopedVerifier:
+    """Issues delegated tokens, one per scope set."""
+
+    TOKENS = {
+        "read-only": ["notebooks:read"],
+        "write-execute": ["notebooks:write", "code:execute"],
+        "operator": ["server:manage"],
+        "unscoped": [],
+    }
+
+    async def verify_token(self, token):
+        from mcp.server.auth.provider import AccessToken
+
+        scopes = self.TOKENS.get(token)
+        if scopes is None:
+            return None
+        return AccessToken(token=token, client_id="agent", subject="alice", scopes=scopes)
+
+
+@pytest.mark.parametrize("route", ["connect", "stop"])
+@pytest.mark.parametrize("token", ["read-only", "write-execute"])
+def test_a_delegated_token_without_the_manage_scope_is_refused(monkeypatch, route, token):
+    from jupyter_mcp_server.jupyter_extension import authz
+
+    monkeypatch.setattr(mcp, "_token_verifier", _ScopedVerifier())
+    r = _call(_client(), route, token)
+    assert r.status_code == HTTPStatus.FORBIDDEN
+    assert r.json()["error"] == "insufficient_scope"
+    assert authz.SCOPE_MANAGE in r.json()["error_description"]
+    assert f'scope="{authz.SCOPE_MANAGE}"' in r.headers["www-authenticate"]
+
+
+@pytest.mark.parametrize("route", ["connect", "stop"])
+@pytest.mark.parametrize("token", ["operator", "unscoped"])
+def test_the_manage_scope_or_an_unscoped_token_is_let_through(monkeypatch, route, token):
+    monkeypatch.setattr(mcp, "_token_verifier", _ScopedVerifier())
+    assert _call(_client(), route, token).status_code == HTTPStatus.OK
+
+
+@pytest.mark.parametrize("route", ["connect", "stop"])
+def test_the_manage_scope_does_not_bypass_local_peer_and_host(monkeypatch, route):
+    monkeypatch.setattr(mcp, "_token_verifier", _ScopedVerifier())
+    response = _call(_client(peer="203.0.113.5"), route, "operator")
+    assert response.status_code == HTTPStatus.MISDIRECTED_REQUEST
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("route", ["/api/connect", "/api/stop"])
+async def test_the_handler_guard_refuses_a_read_only_token_without_the_middleware(route):
+    """The check is in `enforce_management_route_security`, which the
+    handlers call themselves, so a built server's routes enforce it too."""
+    from starlette.requests import Request
+
+    from jupyter_mcp_server.server import enforce_management_route_security
+
+    scope = {
+        "type": "http",
+        "method": "PUT",
+        "path": route,
+        "root_path": "",
+        "query_string": b"",
+        "headers": [(b"host", b"localhost"), (b"authorization", b"Bearer read-only")],
+        "client": ("127.0.0.1", 50000),
+        "server": ("localhost", 80),
+        "scheme": "http",
+    }
+    rejection = await enforce_management_route_security(Request(scope), _ScopedVerifier(), route)
+    assert rejection is not None and rejection.status_code == HTTPStatus.FORBIDDEN

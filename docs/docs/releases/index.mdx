@@ -12,6 +12,45 @@ only. Upgrade with `pip install -U "jupyter-mcp-server>=2"`.
 
 :::
 
+## Jupyter MCP Server 2.3.7
+
+This release fixes four security advisories. The server now checks every
+`tools/call`, `resources/read`, `prompts/get` and `tasks/*` request, and every
+call to the operator routes, against the caller's delegated scopes. The checks
+also apply on servers built per toolset. Each check reads the identity already
+set for the request, so it adds no network call.
+
+**Tasks belong to the client that created them**
+([GHSA-gv2m-429j-j3v5](https://github.com/datalayer/jupyter-mcp-server/security/advisories/GHSA-gv2m-429j-j3v5)).
+A task is bound to the user and the client that created it, and to the scopes
+its tool needed. Another client, another user, or the same agent with a
+narrower token can no longer list, read, cancel or replay it. To them, the
+task does not exist. Idempotency keys are per client, and a call the scopes
+refuse no longer becomes a task. A custom `JUPYTER_MCP_TASK_STORE_CLASS` must
+accept the new `owner` argument of `list` and `find_by_key`; see
+[Tasks](/architecture/tasks).
+
+**`prompts/get` is authorized**
+([GHSA-3g5c-39rw-mghw](https://github.com/datalayer/jupyter-mcp-server/security/advisories/GHSA-3g5c-39rw-mghw)).
+`jupyter_cite` returns notebook cells, so it now needs `notebooks:read`, and in
+extension mode Jupyter's `contents:read` permission, like `read_cell`. A
+refused caller is not told which notebooks are connected.
+
+**Built servers enforce scopes and forward the caller's credential**
+([GHSA-3rmq-4j45-mgfw](https://github.com/datalayer/jupyter-mcp-server/security/advisories/GHSA-3rmq-4j45-mgfw)).
+Servers built per toolset through `ExtensionManager` and `reactor_mcp_server`
+apply the same scope checks as the standalone server to tools, resources and
+prompts. They also publish the caller's identity, so Jupyter receives the
+caller's own token instead of the configured one. A host with another
+`server_factory` is refused.
+
+**Operator routes need `server:manage`**
+([GHSA-wppc-9r2w-4xc5](https://github.com/datalayer/jupyter-mcp-server/security/advisories/GHSA-wppc-9r2w-4xc5)).
+`PUT /api/connect` and `DELETE /api/stop` refuse a scoped token without the
+`server:manage` scope with `403 insufficient_scope`. The `--mcp-token` shared
+secret and other unscoped tokens keep working. The local Host, peer and Origin
+checks are unchanged.
+
 ## Jupyter MCP Server 2.3.6
 
 **`jupyter-server-nbmodel` 1.0.0 or later**, for the execution of cells on the

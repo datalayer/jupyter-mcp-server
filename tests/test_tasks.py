@@ -100,7 +100,7 @@ async def test_a_call_without_task_metadata_stays_synchronous(extension, store):
     answer = await extension.intercept_tool_call(call(), object(), call_next)
     assert answer == {"content": "done"}
     assert ran == [1]
-    assert await store.list() == []
+    assert await store.list(owner="") == []
 
 
 @pytest.mark.asyncio
@@ -207,7 +207,7 @@ async def test_an_expired_task_is_gone_rather_than_a_record_with_no_result(store
     record.started_monotonic -= 10  # ten seconds ago, ttl of one millisecond
     await store.create(record)
     assert await store.get("tsk_1") is None
-    assert await store.list() == []
+    assert await store.list(owner="") == []
 
 
 @pytest.mark.asyncio
@@ -227,7 +227,7 @@ async def test_listing_sweeps_expired_tasks_without_being_asked_for_one_first(st
         await store.create(record)
     await store.create(TaskRecord(task_id="tsk_live", status="working"))
 
-    listed = await store.list()
+    listed = await store.list(owner="")
 
     assert [item.task_id for item in listed] == ["tsk_live"]
     # And they are really gone, not merely left out of the answer.
@@ -241,7 +241,7 @@ async def test_listing_only_expired_tasks_answers_nothing_rather_than_raising(st
     record = TaskRecord(task_id="tsk_1", status="completed", ttl=1)
     record.started_monotonic -= 10
     await store.create(record)
-    assert await store.list() == []
+    assert await store.list(owner="") == []
 
 
 @pytest.mark.asyncio
@@ -387,7 +387,7 @@ async def test_a_retry_under_the_same_key_answers_the_same_task(extension, store
 
     assert again.task.task_id == first.task.task_id
     assert ran == [1], "the work started a second time"
-    assert len(await store.list()) == 1
+    assert len(await store.list(owner="")) == 1
 
 
 @pytest.mark.asyncio
@@ -527,7 +527,7 @@ async def test_a_call_without_a_task_is_not_deduplicated(extension, store):
     assert await extension.intercept_tool_call(params, object(), call_next) == {
         "content": "done"
     }
-    assert len(ran) == 2 and await store.list() == []
+    assert len(ran) == 2 and await store.list(owner="") == []
 
 
 # ---------------------------------------------------------------------------

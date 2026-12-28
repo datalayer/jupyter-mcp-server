@@ -38,6 +38,15 @@ produced nothing.
 such task" rather than a record with no result. A client that reads an empty
 result as "it produced nothing" is wrong in a way it cannot detect.
 
+**A task belongs to whoever created it.** Each record keeps the creating
+principal (user and client, :meth:`~jupyter_mcp_server.identity.Identity.principal`)
+and the delegated scopes its tool needs. `tasks/get`, `tasks/result`,
+`tasks/cancel` and `tasks/list` answer a task only to that principal, still
+holding those scopes; anyone else is told "no such task", the answer for one
+that never existed. Idempotency keys are namespaced by principal, and the
+tool's scopes are checked before a key is looked up or a task created
+(GHSA-gv2m-429j-j3v5). Every check is a comparison on the record: O(1).
+
 @module jupyter_mcp_server.tasks
 """
 
@@ -60,6 +69,7 @@ from mcp.shared.exceptions import MCPError
 from mcp.types import (
     INVALID_PARAMS,
     CallToolRequestParams,
+    CallToolResult,
     CancelTaskRequestParams,
     CancelTaskResult,
     CreateTaskResult,
@@ -71,7 +81,11 @@ from mcp.types import (
     Task,
     TaskStatusNotification,
     TaskStatusNotificationParams,
+    TextContent,
 )
+
+from jupyter_mcp_server.identity import Identity, current_identity, principal_of
+from jupyter_mcp_server.jupyter_extension import authz
 
 logger = logging.getLogger(__name__)
 
@@ -160,6 +174,19 @@ class TaskRecord:
     #: may still have printed five hundred lines, and those lines are the
     #: only thing the person who cancelled it wanted.
     partial: list[Any] = field(default_factory=list, repr=False)
+    #: Who created the task (:func:`~jupyter_mcp_server.identity.principal_of`).
+    #: ``""`` for an unauthenticated server, whose callers are one.
+    owner: str = ""
+    #: The delegated scopes the task's tool needed when it was created. A
+    #: reader must still hold them: a credential narrowed since cannot read
+    #: what it could no longer compute.
+    scopes: tuple[str, ...] = ()
+
+    def visible_to(self, identity: Identity | None) -> bool:
+        """Whether this caller may see the task at all. O(len(scopes))."""
+        return self.owner == principal_of(identity) and (
+            authz.missing_scope(identity, self.scopes) is None
+        )
 
     def public(self) -> Task:
         """The protocol's view. Never the result, never the handle."""
@@ -197,12 +224,15 @@ class TaskStore(Protocol):
 
     async def get(self, task_id: str) -> TaskRecord | None: ...
 
-    async def list(self, *, limit: int = LIST_PAGE) -> list[TaskRecord]: ...
+    async def list(self, *, owner: str, limit: int = LIST_PAGE) -> list[TaskRecord]:
+        """The live tasks of one principal, newest first."""
+        ...
 
     async def update(self, task_id: str, **changes: Any) -> TaskRecord | None: ...
 
-    async def find_by_key(self, idempotency_key: str) -> TaskRecord | None:
-        """The task a previous call under this key created, if it is still here."""
+    async def find_by_key(self, idempotency_key: str, *, owner: str) -> TaskRecord | None:
+        """The task a previous call of this principal under this key created,
+        if it is still here. Another principal's key is another key."""
         ...
 
 
@@ -216,11 +246,21 @@ class MemoryTaskStore:
 
     def __init__(self) -> None:
         self._tasks: dict[str, TaskRecord] = {}
+        #: ``(owner, idempotency key) -> task id``, so a retry is a lookup
+        #: rather than a walk over every task.
+        self._keys: dict[tuple[str, str], str] = {}
         self._lock = asyncio.Lock()
+
+    def _drop(self, record: TaskRecord) -> None:
+        self._tasks.pop(record.task_id, None)
+        if record.idempotency_key:
+            self._keys.pop((record.owner, record.idempotency_key), None)
 
     async def create(self, record: TaskRecord) -> TaskRecord:
         async with self._lock:
             self._tasks[record.task_id] = record
+            if record.idempotency_key:
+                self._keys[(record.owner, record.idempotency_key)] = record.task_id
             return record
 
     async def get(self, task_id: str) -> TaskRecord | None:
@@ -232,11 +272,11 @@ class MemoryTaskStore:
                 # Gone, not empty. A caller that read an expired record as a
                 # result would read "produced nothing" for work that produced
                 # something an hour ago.
-                del self._tasks[task_id]
+                self._drop(record)
                 return None
             return record
 
-    async def list(self, *, limit: int = LIST_PAGE) -> list[TaskRecord]:
+    async def list(self, *, owner: str, limit: int = LIST_PAGE) -> list[TaskRecord]:
         async with self._lock:
             # One pass over a snapshot. The previous version walked
             # `self._tasks.values()` while popping from `self._tasks`, which
@@ -244,10 +284,10 @@ class MemoryTaskStore:
             # the moment anything has expired — so `tasks/list` failed
             # outright rather than degrading.
             live: list[TaskRecord] = []
-            for task_id, record in list(self._tasks.items()):
+            for record in list(self._tasks.values()):
                 if record.expired():
-                    self._tasks.pop(task_id, None)
-                else:
+                    self._drop(record)
+                elif record.owner == owner:
                     live.append(record)
         # `created_at` is ISO seconds, so tasks made in the same second tie and
         # their order is whatever the dict happened to hold. A page boundary
@@ -266,21 +306,21 @@ class MemoryTaskStore:
             record.last_updated_at = _now_iso()
             return record
 
-    async def find_by_key(self, idempotency_key: str) -> TaskRecord | None:
+    async def find_by_key(self, idempotency_key: str, *, owner: str) -> TaskRecord | None:
         if not idempotency_key:
             return None
         async with self._lock:
-            for record in list(self._tasks.values()):
-                if record.idempotency_key != idempotency_key:
-                    continue
-                if record.expired():
-                    # An expired task is gone, and its key is free again. The
-                    # alternative — answering a record whose result has been
-                    # swept — hands the client a task it can never read.
-                    del self._tasks[record.task_id]
-                    return None
-                return record
-        return None
+            task_id = self._keys.get((owner, idempotency_key))
+            record = self._tasks.get(task_id) if task_id is not None else None
+            if record is None:
+                return None
+            if record.expired():
+                # An expired task is gone, and its key is free again. The
+                # alternative — answering a record whose result has been
+                # swept — hands the client a task it can never read.
+                self._drop(record)
+                return None
+            return record
 
 
 _store: TaskStore | None = None
@@ -675,10 +715,20 @@ class TasksExtension(Extension):
 
     # -- the four methods ---------------------------------------------------
 
+    async def _visible(self, task_id: str) -> TaskRecord:
+        """The task, if the caller may see it; "no such task" otherwise.
+
+        Another principal's task, or one whose scopes the caller no longer
+        holds, answers exactly as a task that never existed: telling them
+        apart would confirm that somebody else's id is live.
+        """
+        record = await self.store.get(task_id)
+        if record is None or not record.visible_to(current_identity()):
+            raise _no_such_task(task_id)
+        return record
+
     async def _handle_get(self, ctx: Any, params: Any) -> GetTaskResult:
-        record = await self.store.get(params.task_id)
-        if record is None:
-            raise _no_such_task(params.task_id)
+        record = await self._visible(params.task_id)
         return GetTaskResult(**record.public().model_dump(by_alias=False))
 
     async def _handle_list(self, ctx: Any, params: Any) -> ListTasksResult:
@@ -693,19 +743,22 @@ class TasksExtension(Extension):
         what came back rather than by a second count taken a moment later.
         """
         start = _page_start(getattr(params, "cursor", None))
-        records = await self.store.list(limit=start + LIST_PAGE + 1)
+        identity = current_identity()
+        records = await self.store.list(
+            owner=principal_of(identity), limit=start + LIST_PAGE + 1
+        )
         page = records[start : start + LIST_PAGE]
         return ListTasksResult(
-            tasks=[record.public() for record in page],
+            # The cursor counts the principal's tasks; a task whose scopes the
+            # caller no longer holds is left off the page rather than shown.
+            tasks=[record.public() for record in page if record.visible_to(identity)],
             next_cursor=(
                 str(start + LIST_PAGE) if len(records) > start + LIST_PAGE else None
             ),
         )
 
     async def _handle_cancel(self, ctx: Any, params: Any) -> CancelTaskResult:
-        record = await self.store.get(params.task_id)
-        if record is None:
-            raise _no_such_task(params.task_id)
+        record = await self._visible(params.task_id)
         if not record.is_terminal:
             # Stop the work before stopping the wait for it. Cancelling the
             # handle alone leaves a cell running on a kernel that nobody is
@@ -726,9 +779,7 @@ class TasksExtension(Extension):
         return CancelTaskResult(**record.public().model_dump(by_alias=False))
 
     async def _handle_result(self, ctx: Any, params: Any) -> Any:
-        record = await self.store.get(params.task_id)
-        if record is None:
-            raise _no_such_task(params.task_id)
+        record = await self._visible(params.task_id)
         if not record.is_terminal:
             # Not an empty result. A client that got `{}` here would show the
             # user "no output" for work that is still running.
@@ -772,10 +823,25 @@ class TasksExtension(Extension):
         if asked is None:
             return await call_next(ctx)
 
+        # The tool's own scope check, before anything about a task is looked
+        # up or made: a key replay answers without reaching `call_tool`, so
+        # the check there would come too late for it.
+        name = getattr(params, "name", "") or ""
+        identity = current_identity()
+        requirement = authz.requirement_for_tool(name, getattr(params, "arguments", None))
+        denied = authz.scope_denial_reason(identity, requirement)
+        if denied:
+            logger.warning("Refused task for tool %r: %s", name, denied)
+            return CallToolResult(
+                content=[TextContent(type="text", text=f"Not allowed to call {name}: {denied}")],
+                is_error=True,
+            )
+        owner = principal_of(identity)
+
         key = _idempotency_key(params)
         digest = _request_hash(params)
         if key:
-            existing = await self.store.find_by_key(key)
+            existing = await self.store.find_by_key(key, owner=owner)
             if existing is not None:
                 if existing.request_hash != digest:
                     raise MCPError(
@@ -792,9 +858,11 @@ class TasksExtension(Extension):
         record = TaskRecord(
             task_id=f"tsk_{uuid.uuid4().hex}",
             ttl=requested_ttl(asked),
-            tool=getattr(params, "name", "") or "",
+            tool=name,
             idempotency_key=key,
             request_hash=digest,
+            owner=owner,
+            scopes=requirement.scopes,
         )
         await self.store.create(record)
         record.handle = asyncio.ensure_future(self._run(record.task_id, ctx, call_next))

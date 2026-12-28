@@ -36,6 +36,7 @@ In standalone mode, management routes are protected with additional checks:
 - `GET /api/healthz`, `PUT /api/connect`, and `DELETE /api/stop` only accept local `Host` values (`localhost`, `127.0.0.1`, `::1`)
 - Browser requests with non-local `Origin` are rejected
 - State-changing routes (`/api/connect`, `/api/stop`) require `Authorization: Bearer <MCP_TOKEN>` in every mode. With `--insecure-mcp-noauth` there is no token to check, so they are refused with `403`. Start the server with `--mcp-token` to use them.
+- A token carrying delegated scopes (OAuth, through `JUPYTER_MCP_TOKEN_VERIFIER_CLASS`) also needs the `server:manage` scope for `/api/connect` and `/api/stop`. Without it the request gets `403` with `error: insufficient_scope` and `WWW-Authenticate: Bearer error="insufficient_scope", scope="server:manage"`. A read-only or empty-scope agent token can't repoint the server or stop it. An unscoped token (the `--mcp-token` shared secret, or a platform token with no scopes) is the operator's own and keeps working.
 - `/api/healthz` stays available without a token for local readiness checks. It returns only `{"status": "healthy"}`.
 
 :::warning A loopback peer is not proof of a local user

@@ -549,6 +549,18 @@ class MCPSSEHandler(JupyterHandler):
         name = params.get("name")
         if not isinstance(name, str):
             return _error_response(request_id, INVALID_PARAMS, "prompts/get needs a prompt 'name'")
+        # As tools/call and resources/read: the prompt reads the notebook
+        # through the server's own contents manager, which the Authorizer
+        # never sees (GHSA-3g5c-39rw-mghw). Checked before rendering, so a
+        # refused caller is not told which notebooks are connected.
+        denied = await authz.denial_reason(
+            self, current_identity(), authz.requirement_for_prompt(name)
+        )
+        if denied:
+            logger.warning(f"Refused prompts/get of {name!r}: {denied}")
+            return _error_response(
+                request_id, INVALID_PARAMS, f"Not allowed to get prompt {name}: {denied}"
+            )
         try:
             result = await mcp.get_prompt(name, params.get("arguments") or None)
             return _sdk_result(request_id, result)
