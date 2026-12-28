@@ -12,7 +12,7 @@ import nbformat
 from jupyter_server_client import JupyterServerClient
 
 from jupyter_mcp_server.notebook_manager import NotebookManager
-from jupyter_mcp_server.tools._base import BaseTool, ServerMode
+from jupyter_mcp_server.tools._base import BaseTool, ServerMode, validate_cell_index
 from jupyter_mcp_server.utils import (
     clean_notebook_outputs,
     get_notebook_model,
@@ -117,10 +117,7 @@ class EditCellSourceTool(BaseTool):
         nb = await get_notebook_model(serverapp, notebook_path)
 
         if nb:
-            if cell_index >= len(nb):
-                raise ValueError(
-                    f"Cell index {cell_index} is out of range. Notebook has {len(nb)} cells."
-                )
+            cell_index = validate_cell_index(cell_index, len(nb))
 
             old_source = nb.get_cell_source(cell_index)
             if isinstance(old_source, list):
@@ -152,10 +149,7 @@ class EditCellSourceTool(BaseTool):
             notebook = nbformat.read(f, as_version=4)
         clean_notebook_outputs(notebook)
 
-        if cell_index >= len(notebook.cells):
-            raise ValueError(
-                f"Cell index {cell_index} is out of range. Notebook has {len(notebook.cells)} cells."
-            )
+        cell_index = validate_cell_index(cell_index, len(notebook.cells))
 
         old_source = notebook.cells[cell_index].source
         new_source, diff = self._edit_source(old_source, old_string, new_string, replace_all)
@@ -176,8 +170,7 @@ class EditCellSourceTool(BaseTool):
         notebook_name: str | None = None,
     ) -> str:
         async with resolve_notebook_connection(notebook_manager, notebook_name) as notebook:
-            if cell_index >= len(notebook):
-                raise ValueError(f"Cell index {cell_index} out of range")
+            cell_index = validate_cell_index(cell_index, len(notebook))
 
             old_source = notebook.get_cell_source(cell_index)
             if isinstance(old_source, list):

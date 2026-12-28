@@ -220,6 +220,11 @@ class Notebook(BaseModel):
         Returns:
             Formatted output string
         """
+        if start_index < 0:
+            raise ValueError(f"start_index must be >= 0, got {start_index}")
+        if limit < 0:
+            raise ValueError(f"limit must be >= 0, got {limit}")
+
         # Determine the range of cells to display
         total_cells = len(self.cells)
         if total_cells == 0:

@@ -15,11 +15,13 @@ $ pytest tests/test_cell_source_diff_reporting.py -v
 ```
 """
 
+from contextlib import asynccontextmanager
+
+import nbformat
 import pytest
 
 from jupyter_mcp_server.tools.edit_cell_source_tool import EditCellSourceTool
 from jupyter_mcp_server.tools.overwrite_cell_source_tool import OverwriteCellSourceTool
-
 
 # Pairs that differ only in characters str.splitlines() consumes, so a
 # line-based diff of them is empty even though the sources are not equal.
@@ -79,3 +81,63 @@ def test_added_line_still_renders_a_unified_diff(tool):
     diff = tool._generate_diff("a = 1", "a = 1\nb = 2")
     assert "+b = 2" in diff
     assert diff != "no changes detected"
+
+
+class _FakeWebsocketNotebook:
+    def __init__(self, sources: list[str]):
+        self._sources = list(sources)
+
+    def __len__(self) -> int:
+        return len(self._sources)
+
+    def get_cell_source(self, index: int) -> str:
+        return self._sources[index]
+
+    def set_cell_source(self, index: int, source: str) -> None:
+        self._sources[index] = source
+
+
+class _FakeNotebookManager:
+    def __init__(self, sources: list[str]):
+        self.notebook = _FakeWebsocketNotebook(sources)
+
+    def __contains__(self, name: str) -> bool:
+        return name == "nb"
+
+    @asynccontextmanager
+    async def get_notebook_connection(self, name: str):
+        yield self.notebook
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("bad_index", [-1, -99, 2])
+async def test_file_mode_rejects_out_of_range_cell_index(tool, tmp_path, bad_index):
+    """Negative or out-of-range indices must raise ValueError without mutating cells."""
+    nb = nbformat.v4.new_notebook()
+    nb.cells = [nbformat.v4.new_code_cell("x = 1"), nbformat.v4.new_code_cell("y = 2")]
+    path = str(tmp_path / "nb.ipynb")
+    nbformat.write(nb, path)
+
+    with pytest.raises(ValueError, match="out of range"):
+        if isinstance(tool, EditCellSourceTool):
+            await tool._edit_cell_file(path, bad_index, "y = 2", "y = 999", False)
+        else:
+            await tool._overwrite_cell_file(path, bad_index, "CORRUPTED")
+
+    after = nbformat.read(path, as_version=4)
+    assert [c.source for c in after.cells] == ["x = 1", "y = 2"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("bad_index", [-1, -99, 2])
+async def test_websocket_mode_rejects_out_of_range_cell_index(tool, bad_index):
+    """WebSocket mode must reject negative and out-of-range indices uniformly."""
+    manager = _FakeNotebookManager(["x = 1", "y = 2"])
+
+    with pytest.raises(ValueError, match="out of range"):
+        if isinstance(tool, EditCellSourceTool):
+            await tool._edit_cell_websocket(manager, bad_index, "y = 2", "y = 999", False, "nb")
+        else:
+            await tool._overwrite_cell_websocket(manager, bad_index, "CORRUPTED", "nb")
+
+    assert manager.notebook._sources == ["x = 1", "y = 2"]

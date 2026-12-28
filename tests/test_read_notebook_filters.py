@@ -104,6 +104,16 @@ class TestFormatOutput:
         output = _notebook().format_output(search="no such text")
         assert output == "No matching cells in the specified range"
 
+    @pytest.mark.parametrize("bad_start", [-1, -10])
+    def test_negative_start_index_raises(self, bad_start):
+        with pytest.raises(ValueError, match="start_index"):
+            _notebook().format_output(start_index=bad_start)
+
+    @pytest.mark.parametrize("bad_limit", [-1, -5])
+    def test_negative_limit_raises(self, bad_limit):
+        with pytest.raises(ValueError, match="limit"):
+            _notebook().format_output(limit=bad_limit)
+
 
 READ_CSV = "$.cells[?@.cell_type == 'code' && search(@.source, 'read_csv')]"
 TAGGED = "$.cells[?@.metadata.tags[?@ == 'mycustomtag']]"
@@ -306,6 +316,19 @@ async def test_start_index_past_the_end_is_still_out_of_range():
     result = await _read(search="data", start_index=6)
 
     assert result == "Start index 6 is out of range. Notebook has 6 cells."
+
+
+@pytest.mark.asyncio
+async def test_negative_start_index_is_out_of_range():
+    result = await _read(start_index=-1)
+
+    assert result == "Start index -1 is out of range. Notebook has 6 cells."
+
+
+@pytest.mark.asyncio
+async def test_negative_limit_raises_value_error():
+    with pytest.raises(ValueError, match="limit"):
+        await _read(limit=-1)
 
 
 @pytest.mark.asyncio

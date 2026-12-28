@@ -12,7 +12,7 @@ import nbformat
 from jupyter_server_client import JupyterServerClient
 
 from jupyter_mcp_server.notebook_manager import NotebookManager
-from jupyter_mcp_server.tools._base import BaseTool, ServerMode
+from jupyter_mcp_server.tools._base import BaseTool, ServerMode, validate_cell_index
 from jupyter_mcp_server.utils import (
     clean_notebook_outputs,
     get_notebook_model,
@@ -81,10 +81,7 @@ class OverwriteCellSourceTool(BaseTool):
 
         if nb:
             # Notebook is open in collaborative mode, use YDoc
-            if cell_index >= len(nb):
-                raise ValueError(
-                    f"Cell index {cell_index} is out of range. Notebook has {len(nb)} cells."
-                )
+            cell_index = validate_cell_index(cell_index, len(nb))
 
             old_source = nb.get_cell_source(cell_index)
             if isinstance(old_source, list):
@@ -119,10 +116,7 @@ class OverwriteCellSourceTool(BaseTool):
             notebook = nbformat.read(f, as_version=4)
         clean_notebook_outputs(notebook)
 
-        if cell_index >= len(notebook.cells):
-            raise ValueError(
-                f"Cell index {cell_index} is out of range. Notebook has {len(notebook.cells)} cells."
-            )
+        cell_index = validate_cell_index(cell_index, len(notebook.cells))
 
         # Get original cell content
         old_source = notebook.cells[cell_index].source
@@ -158,8 +152,7 @@ class OverwriteCellSourceTool(BaseTool):
             ValueError: When cell_index is out of range
         """
         async with resolve_notebook_connection(notebook_manager, notebook_name) as notebook:
-            if cell_index >= len(notebook):
-                raise ValueError(f"Cell index {cell_index} out of range")
+            cell_index = validate_cell_index(cell_index, len(notebook))
 
             # Get original cell content
             old_source = notebook.get_cell_source(cell_index)
