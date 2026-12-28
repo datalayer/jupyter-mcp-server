@@ -41,7 +41,7 @@ class _FakeContents:
 
     @staticmethod
     def list_directory(path):
-        return [SimpleNamespace(name="notebook.ipynb")]
+        return [SimpleNamespace(name="notebook.ipynb", type="notebook")]
 
     @staticmethod
     def get(path):

@@ -170,6 +170,42 @@ def _outdated_collaboration_warning(
     return warning
 
 
+def _create_suffix_error(notebook_path: str, mode: str) -> str | None:
+    """Refuse to create a notebook at a path that is not a .ipynb file."""
+    if mode == "create" and not notebook_path.endswith(".ipynb"):
+        return (
+            f"'{notebook_path}' is not a notebook path: a notebook to create "
+            "must end in .ipynb."
+        )
+    return None
+
+
+def _path_check_error(notebook_path: str, mode: str, entry_type: str | None) -> str | None:
+    """Judge the directory entry the path names (None when it is absent).
+
+    The parent directory listing already carries each entry's contents type
+    (notebook, file, directory), so a directory or a plain file is refused
+    without another request.
+    """
+    if mode == "connect":
+        if entry_type is None:
+            return (
+                f"'{notebook_path}' not found in jupyter server, please check "
+                "the notebook already exists."
+            )
+        if entry_type != "notebook":
+            return (
+                f"'{notebook_path}' is a {entry_type}, not a notebook: "
+                "use_notebook opens .ipynb notebooks only."
+            )
+    elif mode == "create" and entry_type is not None:
+        return (
+            f"'{notebook_path}' already exists in jupyter server, please use a "
+            "different path or use_mode='connect' to open it."
+        )
+    return None
+
+
 class UseNotebookTool(BaseTool):
     """Tool to use (connect to or create) a notebook file."""
 
@@ -218,31 +254,19 @@ class UseNotebookTool(BaseTool):
     async def _check_path_http(
         self, sandbox_server_client: JupyterServerClient, notebook_path: str, mode: str
     ) -> tuple[bool, str | None]:
-        """Check if path exists using HTTP API."""
+        """Check the path names a notebook (connect) or a free .ipynb path (create), over HTTP."""
+        suffix_error = _create_suffix_error(notebook_path, mode)
+        if suffix_error is not None:
+            return False, suffix_error
         path = Path(notebook_path)
         try:
             parent_path = path.parent.as_posix() if path.parent.as_posix() != "." else ""
-
-            if parent_path:
-                dir_contents = sandbox_server_client.contents.list_directory(parent_path)
-            else:
-                dir_contents = sandbox_server_client.contents.list_directory("")
-
-            file_exists = any(file.name == path.name for file in dir_contents)
-            if mode == "connect":
-                if not file_exists:
-                    return (
-                        False,
-                        f"'{notebook_path}' not found in jupyter server, please check the notebook already exists.",
-                    )
-            elif mode == "create":
-                if file_exists:
-                    return (
-                        False,
-                        f"'{notebook_path}' already exists in jupyter server, please use a different path or use_mode='connect' to open it.",
-                    )
-
-            return True, None
+            dir_contents = sandbox_server_client.contents.list_directory(parent_path)
+            entry_type = next(
+                (file.type for file in dir_contents if file.name == path.name), None
+            )
+            error = _path_check_error(notebook_path, mode, entry_type)
+            return error is None, error
         except NotFoundError:
             parent_dir = (
                 path.parent.as_posix() if path.parent.as_posix() != "." else "root directory"
@@ -257,7 +281,10 @@ class UseNotebookTool(BaseTool):
     async def _check_path_local(
         self, contents_manager: Any, notebook_path: str, mode: str
     ) -> tuple[bool, str | None]:
-        """Check if path exists using local contents_manager API."""
+        """Check the path names a notebook (connect) or a free .ipynb path (create), in-process."""
+        suffix_error = _create_suffix_error(notebook_path, mode)
+        if suffix_error is not None:
+            return False, suffix_error
         path = Path(notebook_path)
         try:
             parent_path = str(path.parent) if str(path.parent) != "." else ""
@@ -267,21 +294,16 @@ class UseNotebookTool(BaseTool):
                 contents_manager.get(parent_path, content=True, type="directory")
             )
 
-            file_exists = any(item["name"] == path.name for item in model.get("content", []))
-            if mode == "connect":
-                if not file_exists:
-                    return (
-                        False,
-                        f"'{notebook_path}' not found in jupyter server, please check the notebook already exists.",
-                    )
-            elif mode == "create":
-                if file_exists:
-                    return (
-                        False,
-                        f"'{notebook_path}' already exists in jupyter server, please use a different path or use_mode='connect' to open it.",
-                    )
-
-            return True, None
+            entry_type = next(
+                (
+                    item.get("type")
+                    for item in model.get("content", [])
+                    if item["name"] == path.name
+                ),
+                None,
+            )
+            error = _path_check_error(notebook_path, mode, entry_type)
+            return error is None, error
         except Exception as e:
             parent_dir = str(path.parent) if str(path.parent) != "." else "root directory"
             return False, f"'{parent_dir}' not found in jupyter server: {e}"

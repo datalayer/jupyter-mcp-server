@@ -34,7 +34,7 @@ NB_PATH = "nb.ipynb"
 class FakeContents:
     @staticmethod
     def list_directory(path):
-        return [SimpleNamespace(name=NB_PATH)]
+        return [SimpleNamespace(name=NB_PATH, type="notebook")]
 
     @staticmethod
     def get(path):
@@ -208,7 +208,7 @@ async def test_explicit_kernel_that_is_not_alive_is_refused():
 
 class LocalContents:
     async def get(self, path, content=True, **kwargs):
-        return {"content": [{"name": NB_PATH}]}
+        return {"content": [{"name": NB_PATH, "type": "notebook"}]}
 
 
 class LocalKernelManager:

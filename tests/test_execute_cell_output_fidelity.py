@@ -182,18 +182,17 @@ async def test_error_string_still_persisted_without_raw_outputs(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_no_output_sentinel_is_not_persisted(tmp_path):
+async def test_no_output_is_persisted_as_no_output(tmp_path):
     """A cell that produced nothing must persist no output.
 
     In JUPYTER_SERVER file mode an output-less cell (``x = 1``, an import, a
-    def) makes execute_via_execution_stack return the ``[No output generated]``
-    sentinel with raw_outputs empty. That sentinel is meant only for the tool
-    response, so it must not be written back as a fabricated execute_result.
+    def) makes execute_via_execution_stack return ``[]`` with raw_outputs
+    empty, and nothing is written back as a fabricated execute_result.
     """
     path = _write_notebook(tmp_path, source="x = 1")
     tool = ExecuteCellTool()
 
-    await tool._write_outputs_to_cell(path, 0, ["[No output generated]"], raw_outputs=[])
+    await tool._write_outputs_to_cell(path, 0, [], raw_outputs=[])
 
     cell = _read_notebook(path).cells[0]
     assert cell.outputs == []

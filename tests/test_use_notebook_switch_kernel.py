@@ -26,7 +26,10 @@ OTHER_PATH = "other.ipynb"
 class FakeContents:
     @staticmethod
     def list_directory(path):
-        return [SimpleNamespace(name=NB_PATH), SimpleNamespace(name=OTHER_PATH)]
+        return [
+            SimpleNamespace(name=NB_PATH, type="notebook"),
+            SimpleNamespace(name=OTHER_PATH, type="notebook"),
+        ]
 
     @staticmethod
     def get(path):
@@ -280,7 +283,7 @@ async def test_passing_same_kernel_id_reports_already_connected():
 
 class LocalContents:
     async def get(self, path, content=True, **kwargs):
-        return {"content": [{"name": NB_PATH}]}
+        return {"content": [{"name": NB_PATH, "type": "notebook"}]}
 
 
 class LocalKernelManager:

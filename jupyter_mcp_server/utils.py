@@ -767,6 +767,22 @@ def normalize_cell_source(source: Any) -> list[str]:
     return [line + "\n" for line in lines[:-1]] + lines[-1:]
 
 
+def cell_source_text(source: Any) -> str:
+    """The exact text of a cell source, as nbformat joins it.
+
+    Unlike ``normalize_cell_source``, which drops a final newline, this keeps
+    every character: a list of lines is joined as is, a string (or the text of
+    a CRDT object) is returned unchanged.
+    """
+    if not source:
+        return ""
+    if hasattr(source, "source"):
+        return str(source.source)
+    if isinstance(source, list):
+        return "".join(str(line) for line in source)
+    return str(source)
+
+
 def format_TSV(headers: list[str], rows: list[list[str]]) -> str:
     """
     Format data as TSV (Tab-Separated Values)
@@ -1501,7 +1517,7 @@ async def _finish_execution_stack_result(
         error=None,
         context=hook_ctx,
     )
-    return formatted if formatted else ["[No output generated]"]
+    return formatted
 
 
 async def execute_via_execution_stack(
@@ -1931,7 +1947,7 @@ async def execute_via_execution_stack_http(
                 # result dict the shared handler reads. Anything else — a 401/
                 # 403 the token lost, a 404 for a request that expired, a 429 —
                 # is not a result, and passing its body on would surface as a
-                # quiet "[No output generated]". Raise so it reaches the caller
+                # quiet empty output list. Raise so it reaches the caller
                 # as the error it is.
                 if poll_status not in (200, 300, 500):
                     raise RuntimeError(

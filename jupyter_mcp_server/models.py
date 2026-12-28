@@ -9,7 +9,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
-from jupyter_mcp_server.utils import normalize_cell_source, safe_extract_outputs
+from jupyter_mcp_server.utils import cell_source_text, normalize_cell_source, safe_extract_outputs
 
 
 class DocumentCodeSandbox(BaseModel):
@@ -37,6 +37,8 @@ class Cell(BaseModel):
     id: Annotated[str, Field(default="")]
     execution_count: Annotated[int | None, Field(default=None)]
     outputs: Annotated[Any, Field(default=[])]
+    # nbformat 4 attachments of a markdown or raw cell (name -> mime bundle).
+    attachments: Annotated[dict[str, Any] | None, Field(default=None)]
 
     def get_source(self, response_format: Literal["raw", "readable"] = "readable"):
         """Get the cell source in the requested format"""
@@ -143,8 +145,11 @@ class Notebook(BaseModel):
 
         It is shaped like the .ipynb file (nbformat 4), so `$.cells[...]` reads
         the way the file does, with one normalization: each cell's `source` is a
-        single string even when the notebook stores it as a list of lines, so
-        `search(@.source, ...)` sees the whole cell source.
+        single string even when the notebook stores it as a list of lines (the
+        lines joined as nbformat joins them, trailing newlines kept), so
+        `search(@.source, ...)` sees the whole cell source and `@.source ==`
+        compares against the exact text of the file. Markdown and raw cells
+        carry their `attachments` when the file has them.
         """
         cells = []
         for cell in self.cells:
@@ -152,11 +157,13 @@ class Notebook(BaseModel):
                 "id": cell.id,
                 "cell_type": cell.cell_type,
                 "metadata": cell.metadata if cell.metadata is not None else {},
-                "source": cell.get_source("readable"),
+                "source": cell_source_text(cell.source),
             }
             if cell.cell_type == "code":
                 entry["execution_count"] = cell.execution_count
                 entry["outputs"] = cell.outputs if cell.outputs is not None else []
+            elif cell.attachments is not None:
+                entry["attachments"] = cell.attachments
             cells.append(entry)
         return {
             "cells": cells,

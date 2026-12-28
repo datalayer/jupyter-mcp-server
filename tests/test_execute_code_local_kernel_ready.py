@@ -109,7 +109,7 @@ async def test_local_passes_connection_url_token_and_kernel_id_and_preserves_ker
 
 
 @pytest.mark.asyncio
-async def test_local_returns_no_output_generated_when_outputs_empty(monkeypatch):
+async def test_local_returns_no_outputs_when_outputs_empty(monkeypatch):
     client = _FakeSandboxClient(execute_impl=lambda code, timeout=None: {"outputs": []})
     monkeypatch.setattr(
         "jupyter_mcp_server.sandbox_client.create_jupyter_sandbox_client",
@@ -123,7 +123,7 @@ async def test_local_returns_no_output_generated_when_outputs_empty(monkeypatch)
         kernel_id="kernel-1",
     )
 
-    assert outputs == ["[No output generated]"]
+    assert outputs == []
     assert client.stop_calls == [False]
 
 

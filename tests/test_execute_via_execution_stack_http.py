@@ -264,7 +264,7 @@ async def test_a_run_that_never_finishes_times_out():
 @pytest.mark.asyncio
 async def test_an_unexpected_poll_status_is_an_error_not_silence():
     # A 401/403/404/429 while polling is not a result; it must surface as an
-    # actionable error rather than a quiet "[No output generated]".
+    # actionable error rather than a quiet empty output list.
     transport = _FakeTransport(polls=[(403, {"message": "forbidden"})])
     outputs = await execute_via_execution_stack_http(
         kernel_id="k1",

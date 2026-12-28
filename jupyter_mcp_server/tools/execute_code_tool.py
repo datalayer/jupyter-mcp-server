@@ -260,11 +260,8 @@ class ExecuteCodeTool(BaseTool):
                 if isinstance(outputs, dict)
                 else []
             )
-            if extracted:
-                result = extracted
-                logger.info(f"IPython execution completed successfully with {len(result)} outputs")
-            else:
-                result = ["[No output generated]"]
+            result = extracted
+            logger.info(f"IPython execution completed successfully with {len(result)} outputs")
 
             await hooks.fire(
                 HookEvent.AFTER_EXECUTE,

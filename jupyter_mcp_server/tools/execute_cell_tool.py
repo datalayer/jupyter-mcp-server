@@ -187,12 +187,6 @@ class ExecuteCellTool(BaseTool):
                         )
                     )
                 elif isinstance(output, str):
-                    if output == "[No output generated]":
-                        # A display-only sentinel for the tool response (see
-                        # execute_via_execution_stack in utils.py): a cell that
-                        # produced nothing must persist no output, not a
-                        # fabricated execute_result.
-                        continue
                     if (
                         output.startswith("[ERROR:")
                         or output.startswith("[TIMEOUT ERROR:")

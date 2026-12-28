@@ -12,6 +12,28 @@ only. Upgrade with `pip install -U "jupyter-mcp-server>=2"`.
 
 :::
 
+## Jupyter MCP Server 2.3.5
+
+**Code with no output returns no outputs.** `execute_code` returns an empty
+output list for code that prints nothing, as `execute_cell` does, instead of a
+`[No output generated]` text
+([#550](https://github.com/datalayer/jupyter-mcp-server/issues/550)).
+
+**`use_notebook` opens notebooks only.** A path that names a directory or a
+plain file is refused with a clear error, and a notebook to create must end in
+`.ipynb`. The check reads the directory listing it already made: no extra
+request ([#554](https://github.com/datalayer/jupyter-mcp-server/issues/554)).
+
+**`read_notebook` selectors match the file.** `@.source` is the exact text of
+the cell, trailing newlines kept, so `@.source == 'import os\n'` matches;
+markdown and raw cells carry their `attachments`
+([#555](https://github.com/datalayer/jupyter-mcp-server/issues/555)).
+
+**`list_files` and image outputs.** The TSV header is found past the pagination
+lines ([#549](https://github.com/datalayer/jupyter-mcp-server/issues/549)), and
+`image/jpeg`, `image/gif` and `image/webp` outputs are returned as images
+([#553](https://github.com/datalayer/jupyter-mcp-server/issues/553)).
+
 ## Jupyter MCP Server 2.3.4
 
 **A cell index is a position in the notebook.** `edit_cell_source` and

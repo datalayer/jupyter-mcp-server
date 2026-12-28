@@ -543,3 +543,70 @@ async def test_read_notebook_filters_over_mcp(mcp_server_url):
         assert _indices(unfiltered.split("\n", 2)[2]) == [0, 1, 2, 3]
     finally:
         path.unlink(missing_ok=True)
+
+
+# The cells as an .ipynb file stores them (#555): sources as lists of lines
+# ending in "\n", attachments on a markdown cell.
+IPYNB_CELLS = [
+    {
+        "cell_type": "code",
+        "id": "c0",
+        "source": ["import os\n"],
+        "metadata": {},
+        "outputs": [],
+        "execution_count": None,
+    },
+    {
+        "cell_type": "markdown",
+        "id": "m1",
+        "source": ["![img](attachment:img.png)\n"],
+        "metadata": {},
+        "attachments": {"img.png": {"image/png": "iVBORw0KGgo="}},
+    },
+    {"cell_type": "raw", "id": "r2", "source": "plain\n\n", "metadata": {}},
+    {"cell_type": "markdown", "id": "m3", "source": "no attachments", "metadata": {}},
+]
+
+
+def _ipynb_notebook() -> Notebook:
+    return Notebook.model_validate({"cells": IPYNB_CELLS})
+
+
+class TestSelectorDocumentMatchesTheFile:
+    def test_source_is_the_joined_lines_with_trailing_newlines(self):
+        sources = [cell["source"] for cell in _ipynb_notebook().selector_document()["cells"]]
+        assert sources == [
+            "import os\n",
+            "![img](attachment:img.png)\n",
+            "plain\n\n",
+            "no attachments",
+        ]
+
+    def test_equality_on_the_exact_source(self):
+        notebook = _ipynb_notebook()
+        assert notebook.select_cell_indices(r"$.cells[?@.source == 'import os\n']") == [0]
+        assert notebook.select_cell_indices("$.cells[?@.source == 'import os']") == []
+
+    def test_attachments_are_kept(self):
+        notebook = _ipynb_notebook()
+        assert notebook.select_cell_indices("$.cells[?@.attachments]") == [1]
+        assert notebook.select_cell_indices("$.cells[?@.attachments['img.png']]") == [1]
+        cells = notebook.selector_document()["cells"]
+        assert cells[1]["attachments"] == {"img.png": {"image/png": "iVBORw0KGgo="}}
+        # A cell without attachments has no key, as in the file.
+        assert "attachments" not in cells[2]
+        assert "attachments" not in cells[3]
+
+    def test_document_round_trips_an_nbformat_notebook(self):
+        nb = nbformat.v4.new_notebook()
+        nb.cells = [
+            nbformat.v4.new_code_cell("import os\n"),
+            nbformat.v4.new_markdown_cell(
+                "![img](attachment:img.png)",
+                attachments={"img.png": {"image/png": "iVBORw0KGgo="}},
+            ),
+        ]
+        notebook = Notebook.model_validate(nbformat.reads(nbformat.writes(nb), as_version=4))
+        cells = notebook.selector_document()["cells"]
+        assert cells[0]["source"] == "import os\n"
+        assert cells[1]["attachments"] == {"img.png": {"image/png": "iVBORw0KGgo="}}

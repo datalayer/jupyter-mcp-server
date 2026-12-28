@@ -24,7 +24,7 @@ EXISTING_KERNEL_ID = "afd51e4a-existing"
 
 class FakeServerClient:
     contents = SimpleNamespace(
-        list_directory=lambda path: [SimpleNamespace(name="nb.ipynb")],
+        list_directory=lambda path: [SimpleNamespace(name="nb.ipynb", type="notebook")],
         get=lambda path: {"content": {"cells": []}},
     )
     kernels = SimpleNamespace(list_kernels=lambda: [SimpleNamespace(id=EXISTING_KERNEL_ID)])

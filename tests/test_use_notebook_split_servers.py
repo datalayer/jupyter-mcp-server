@@ -37,6 +37,7 @@ class FakeFile:
 
     def __init__(self, name):
         self.name = name
+        self.type = "notebook" if name.endswith(".ipynb") else "file"
 
 
 class FakeContents:
