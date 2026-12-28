@@ -39,6 +39,7 @@ def test_normalize_jupyter_url_keeps_explicit_token_and_subpath() -> None:
 
 def test_check_jupyter_server_probes_clean_api_status_url() -> None:
     fake_resp = MagicMock(status_code=200)
+    fake_resp.json.return_value = {}
     with patch(
         "jupyter_mcp_server.tools.connect_jupyter_tool.requests.get",
         return_value=fake_resp,
@@ -49,12 +50,14 @@ def test_check_jupyter_server_probes_clean_api_status_url() -> None:
         "http://127.0.0.1:8888/api/status",
         headers={"Authorization": "token TOK42"},
         timeout=10.0,
+        allow_redirects=False,
     )
 
 
 @pytest.mark.asyncio
 async def test_connect_to_jupyter_stores_clean_url_and_extracted_token() -> None:
     fake_resp = MagicMock(status_code=200)
+    fake_resp.json.return_value = {}
     tool = ConnectJupyterTool()
     with (
         patch(

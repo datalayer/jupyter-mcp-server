@@ -39,14 +39,22 @@ def teardown_function():
     reset_config()
 
 
-def _stub_get(monkeypatch, status_code=200, raises=None):
+def _stub_get(monkeypatch, status_code=200, raises=None, json_payload=None, json_error=None):
     calls = []
 
-    def fake_get(url, headers=None, timeout=None):
-        calls.append(SimpleNamespace(url=url, headers=headers or {}))
+    def fake_get(url, headers=None, timeout=None, allow_redirects=True):
+        calls.append(
+            SimpleNamespace(url=url, headers=headers or {}, allow_redirects=allow_redirects)
+        )
         if raises is not None:
             raise raises
-        return SimpleNamespace(status_code=status_code)
+
+        def fake_json():
+            if json_error is not None:
+                raise json_error
+            return {} if json_payload is None else json_payload
+
+        return SimpleNamespace(status_code=status_code, json=fake_json)
 
     monkeypatch.setattr(connect_jupyter_tool.requests, "get", fake_get)
     return calls
@@ -97,6 +105,67 @@ async def test_a_server_error_is_an_error(monkeypatch):
     _stub_get(monkeypatch, status_code=500)
     with pytest.raises(Exception, match="returned 500"):
         await _connect(jupyter_url=GOOD_URL)
+
+
+@pytest.mark.asyncio
+async def test_a_redirect_response_is_rejected_and_keeps_the_old_connection(monkeypatch):
+    calls = _stub_get(monkeypatch, status_code=302)
+    with pytest.raises(
+        Exception,
+        match=r"returned 302.*redirect.*previous connection is unchanged",
+    ):
+        await _connect(jupyter_url="http://localhost:8889", jupyter_token="wrong")
+    assert calls[0].allow_redirects is False
+    assert get_config().code_sandbox_url == GOOD_URL
+    assert get_config().code_sandbox_token == "good"  # noqa: S105 (test fixture, not a real secret)
+
+
+@pytest.mark.asyncio
+async def test_a_200_non_json_response_is_rejected_and_keeps_the_old_connection(monkeypatch):
+    _stub_get(monkeypatch, status_code=200, json_error=ValueError("not json"))
+    with pytest.raises(Exception, match=r"not valid JSON.*previous connection is unchanged"):
+        await _connect(jupyter_url="http://localhost:8889", jupyter_token="wrong")
+    assert get_config().code_sandbox_url == GOOD_URL
+
+
+@pytest.mark.asyncio
+async def test_a_200_non_object_json_response_is_rejected(monkeypatch):
+    _stub_get(monkeypatch, status_code=200, json_payload=["not", "an", "object"])
+    with pytest.raises(Exception, match=r"not a JSON object.*previous connection is unchanged"):
+        await _connect(jupyter_url="http://localhost:8889")
+    assert get_config().code_sandbox_url == GOOD_URL
+
+
+@pytest.mark.asyncio
+async def test_a_login_page_redirect_over_http_is_rejected(monkeypatch):
+    async def answer(reader, writer):
+        request_line = await reader.readline()
+        await reader.readuntil(b"\r\n\r\n")
+        if request_line.startswith(b"GET /api/status "):
+            writer.write(
+                b"HTTP/1.1 302 Found\r\nLocation: /login\r\nContent-Length: 0\r\n"
+                b"Connection: close\r\n\r\n"
+            )
+        else:
+            body = b"<html><body>Please log in</body></html>"
+            writer.write(
+                b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n"
+                + f"Content-Length: {len(body)}\r\nConnection: close\r\n\r\n".encode()
+                + body
+            )
+        await writer.drain()
+        writer.close()
+
+    server = await asyncio.start_server(answer, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    monkeypatch.setattr(connect_jupyter_tool, "_STATUS_TIMEOUT_SECONDS", 3.0)
+    try:
+        with pytest.raises(Exception, match=r"returned 302.*redirect"):
+            await _connect(jupyter_url=f"http://127.0.0.1:{port}", jupyter_token="wrong")
+    finally:
+        server.close()
+        await server.wait_closed()
+    assert get_config().code_sandbox_url == GOOD_URL
 
 
 @pytest.mark.asyncio
@@ -190,4 +259,3 @@ async def test_local_or_unset_url_in_mcp_server_mode_is_an_error_and_keeps_the_o
     assert calls == []
     assert get_config().code_sandbox_url == GOOD_URL
     assert get_config().code_sandbox_token == "good"  # noqa: S105
-
