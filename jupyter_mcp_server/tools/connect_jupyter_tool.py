@@ -54,22 +54,42 @@ def _check_jupyter_server(jupyter_url: str, jupyter_token: str | None) -> None:
     password login's verification step in `auth.py`.
 
     Raises:
-        RuntimeError: The server can't be reached, rejects the token, or
-            doesn't answer `/api/status` with a 200.
+        RuntimeError: The server can't be reached, rejects the token, redirects,
+            or doesn't answer `/api/status` with a 200 JSON object.
     """
     clean_url, effective_token = _normalize_jupyter_url(jupyter_url, jupyter_token)
     url = f"{clean_url.rstrip('/')}/api/status"
     headers = {"Authorization": f"token {effective_token}"} if not _unset(effective_token) else {}
     try:
-        response = requests.get(url, headers=headers, timeout=_STATUS_TIMEOUT_SECONDS)
+        response = requests.get(
+            url,
+            headers=headers,
+            timeout=_STATUS_TIMEOUT_SECONDS,
+            allow_redirects=False,
+        )
     except requests.exceptions.RequestException as error:
         raise RuntimeError(f"could not reach {url}: {error}") from error
     if response.status_code in (401, 403):
         raise RuntimeError(
             f"the server rejected the token (GET /api/status returned {response.status_code})"
         )
+    if 300 <= response.status_code < 400:
+        raise RuntimeError(
+            f"GET /api/status returned {response.status_code} (unexpected redirect — "
+            "check the Jupyter URL and token)"
+        )
     if response.status_code != 200:
         raise RuntimeError(f"GET /api/status returned {response.status_code}")
+    try:
+        payload = response.json()
+    except ValueError as error:
+        raise RuntimeError(
+            "GET /api/status returned 200 but not valid JSON (expected a Jupyter API server)"
+        ) from error
+    if not isinstance(payload, dict):
+        raise RuntimeError(
+            "GET /api/status returned 200 but not a JSON object (expected a Jupyter API server)"
+        )
 
 
 class ConnectJupyterTool(BaseTool):
