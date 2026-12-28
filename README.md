@@ -37,7 +37,7 @@ on the server after the agent disconnects.
 
 [![Jupyter MCP Server 2](https://images.datalayer.io/products/jupyter-mcp-server/jupyter-mcp-server-2.png)](https://datalayer.ai)
 
----
+[![Discover Datalayer](https://img.shields.io/badge/%E2%86%92%20Discover%20Datalayer-datalayer.ai-1ABC9C?style=for-the-badge&labelColor=0E7C6B)](https://datalayer.ai)
 
 **Free and open source, BSD 3-Clause** — point it at any Jupyter you already run, local or
 JupyterHub, no account needed.
@@ -45,10 +45,6 @@ JupyterHub, no account needed.
 Built and maintained by [**Datalayer**](https://datalayer.ai), where the same server drives
 always-on Notebooks with GPU Code Sandboxes and durable execution — so your agent keeps
 working on your data when your laptop does not.
-
-[![Discover Datalayer](https://img.shields.io/badge/%E2%86%92%20Discover%20Datalayer-datalayer.ai-1ABC9C?style=for-the-badge&labelColor=0E7C6B)](https://datalayer.ai)
-
----
 
 [![Loro by default in v2.3.0](https://img.shields.io/badge/%F0%9F%94%80%20Loro%20by%20default%20in-v2.3.0-8E44AD?style=for-the-badge&labelColor=5B2C6F)](https://jupyter-mcp-server.datalayer.tech/releases)
 
@@ -93,8 +89,6 @@ may touch. An agent can never reach a notebook you cannot.
 Personal access tokens keep working, and remain the simpler path for a CLI or a script.
 → [**OAuth and identity**](https://jupyter-mcp-server.datalayer.tech/security/oauth)
 
----
-
 [![Built on MCP 2 in v2.0.0](https://img.shields.io/badge/%F0%9F%9A%80%20Built%20on%20MCP%202%20in-v2.0.0-1ABC9C?style=for-the-badge&labelColor=0B6E4F)](https://github.com/datalayer/jupyter-mcp-server/releases#release-v2.0.0)
 
 **Jupyter MCP Server 2 runs on the [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) 2**
@@ -112,8 +106,6 @@ package that still pins `mcp<2` has to stay on `jupyter-mcp-server<2` until that
 moves. Writing an extension or a custom token verifier against the SDK? See the
 [release notes](https://jupyter-mcp-server.datalayer.tech/releases) for the renamed
 imports.
-
----
 
 [![1.x is deprecated](https://img.shields.io/badge/%E2%9A%A0%EF%B8%8F%20Deprecated-jupyter--mcp--server%201.x-C0392B?style=for-the-badge&labelColor=7B241C)](https://jupyter-mcp-server.datalayer.tech/releases)
 
