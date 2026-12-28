@@ -165,6 +165,34 @@ class TestSelectCellIndices:
         selector = r"$.cells[?search(@.source, 'pd\ndf')]"
         assert _tagged_notebook().select_cell_indices(selector) == [2]
 
+    def test_source_keeps_the_exact_notebook_text(self):
+        notebook = Notebook.model_validate(
+            {
+                "cells": [
+                    {"cell_type": "code", "source": "import os\n"},
+                    {"cell_type": "code", "source": ["import ", "os\n"]},
+                    {"cell_type": "code", "source": "import os"},
+                ]
+            }
+        )
+        assert notebook.select_cell_indices(r"$.cells[?@.source == 'import os\n']") == [0, 1]
+        assert notebook.select_cell_indices("$.cells[?@.source == 'import os']") == [2]
+
+    def test_attachments_are_present_only_where_supplied(self):
+        notebook = Notebook.model_validate(
+            {
+                "cells": [
+                    {"cell_type": "markdown", "attachments": {"note.txt": {"text/plain": "hello"}}},
+                    {"cell_type": "raw", "attachments": {}},
+                    {"cell_type": "markdown"},
+                    {"cell_type": "code"},
+                ]
+            }
+        )
+        assert notebook.select_cell_indices("$.cells[?@.attachments]") == [0, 1]
+        selector = "$.cells[?@.attachments['note.txt']['text/plain'] == 'hello']"
+        assert notebook.select_cell_indices(selector) == [0]
+
     def test_match_is_a_whole_string_regex(self):
         # A regex backslash is itself escaped inside a JSONPath string literal.
         selector = r"$.cells[?match(@.source, 'df\\.head\\(\\)')]"

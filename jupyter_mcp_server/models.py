@@ -37,6 +37,7 @@ class Cell(BaseModel):
     id: Annotated[str, Field(default="")]
     execution_count: Annotated[int | None, Field(default=None)]
     outputs: Annotated[Any, Field(default=[])]
+    attachments: Annotated[dict[str, Any] | None, Field(default=None)]
 
     def get_source(self, response_format: Literal["raw", "readable"] = "readable"):
         """Get the cell source in the requested format"""
@@ -80,6 +81,13 @@ class Cell(BaseModel):
         if search:
             return search.casefold() in self.get_source("readable").casefold()
         return True
+
+
+def _selector_source(source: Any) -> str:
+    """Join nbformat source chunks verbatim, including any final newline."""
+    if isinstance(source, list):
+        return "".join(str(part) for part in source)
+    return str(getattr(source, "source", source) or "")
 
 
 @cache
@@ -152,11 +160,13 @@ class Notebook(BaseModel):
                 "id": cell.id,
                 "cell_type": cell.cell_type,
                 "metadata": cell.metadata if cell.metadata is not None else {},
-                "source": cell.get_source("readable"),
+                "source": _selector_source(cell.source),
             }
             if cell.cell_type == "code":
                 entry["execution_count"] = cell.execution_count
                 entry["outputs"] = cell.outputs if cell.outputs is not None else []
+            elif cell.attachments is not None:
+                entry["attachments"] = cell.attachments
             cells.append(entry)
         return {
             "cells": cells,
