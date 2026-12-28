@@ -193,9 +193,17 @@ async def _list_files_local(
                 )
                 all_files.extend(subfiles)
 
-    except Exception:
-        # Directory not accessible or doesn't exist
-        pass
+    except Exception as e:
+        # Add an error entry, as _list_files_mcp does: a wrong path or an
+        # unreadable directory must not read as an empty one.
+        all_files.append(
+            {
+                "path": path or "root",
+                "type": "error",
+                "size": "",
+                "last_modified": f"Error: {e!s}",
+            }
+        )
 
     return all_files
 
