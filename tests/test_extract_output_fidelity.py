@@ -85,3 +85,25 @@ def test_text_html_does_not_override_real_text_plain():
 def test_html_only_placeholder_unchanged():
     # text/html handling is intentionally left as-is (out of scope here).
     assert extract_output(HTML_ONLY_OUTPUT) == "[HTML Output]"
+
+
+def test_jpeg_and_gif_outputs_return_image_content():
+    from mcp.types import ImageContent
+
+    jpeg_output = {
+        "output_type": "display_data",
+        "data": {"image/jpeg": "AAAA", "text/plain": "<IPython.core.display.Image object>"},
+    }
+    gif_output = {
+        "output_type": "execute_result",
+        "data": {"image/gif": "R0lGODlh", "text/plain": "<IPython.core.display.Image object>"},
+    }
+    jpeg_res = extract_output(jpeg_output)
+    assert isinstance(jpeg_res, ImageContent)
+    assert jpeg_res.mime_type == "image/jpeg"
+    assert jpeg_res.data == "AAAA"
+
+    gif_res = extract_output(gif_output)
+    assert isinstance(gif_res, ImageContent)
+    assert gif_res.mime_type == "image/gif"
+    assert gif_res.data == "R0lGODlh"
