@@ -31,7 +31,7 @@ dependencies = [
     # mapping of nbmodel, reached through jupyter-nbmodel-client.
     "jupyter-nbmodel-client>=1.6.0",
     "jupyter-server-nbmodel>=0.3.0",
-    "loro-sync>=2.1.0",
+    "loro-sync>=2.2.2",
     "nbmodel>=2.0.0",
     "jupyter-server-client>=0.1.1",
     "jupyter_server>=2.10,<3",
