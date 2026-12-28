@@ -586,15 +586,24 @@ def extract_output(output: dict | Any) -> str | ImageContent:
     elif output_type in ["display_data", "execute_result"]:
         data = output.get("data", {})
 
-        if "image/png" in data:
-            if ALLOW_IMG_OUTPUT:
-                try:
-                    return ImageContent(type="image", data=data["image/png"], mime_type="image/png")
-                except Exception:
-                    # Fallback to text placeholder on error
-                    return "[Image Output (PNG) - Error processing image]"
-            else:
-                return "[Image Output (PNG) - Image display disabled]"
+        for mime, label in (
+            ("image/png", "PNG"),
+            ("image/jpeg", "JPEG"),
+            ("image/gif", "GIF"),
+            ("image/webp", "WebP"),
+        ):
+            if mime in data:
+                if ALLOW_IMG_OUTPUT:
+                    try:
+                        img_data = data[mime]
+                        if hasattr(img_data, "source"):
+                            img_data = str(img_data.source)
+                        return ImageContent(type="image", data=img_data, mime_type=mime)
+                    except Exception:
+                        # Fallback to text placeholder on error
+                        return f"[Image Output ({label}) - Error processing image]"
+                else:
+                    return f"[Image Output ({label}) - Image display disabled]"
 
         # Pick the richest readable text from the bundle. For IPython.display.*
         # objects the kernel emits a bundle whose text/plain is only the bare
