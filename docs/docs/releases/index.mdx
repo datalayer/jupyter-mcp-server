@@ -12,6 +12,14 @@ only. Upgrade with `pip install -U "jupyter-mcp-server>=2"`.
 
 :::
 
+## Jupyter MCP Server 2.3.4
+
+**A cell index is a position in the notebook.** `edit_cell_source` and
+`overwrite_cell_source` refuse a negative `cell_index` with a clear error, in
+every server mode: `-1` changed the last cell, and `-99` failed with an
+internal error. `read_notebook` refuses a negative `start_index` or `limit`
+([#548](https://github.com/datalayer/jupyter-mcp-server/pull/548)).
+
 ## Jupyter MCP Server 2.3.3
 
 **`connect_to_jupyter` checks it reached a Jupyter server.** The check of
