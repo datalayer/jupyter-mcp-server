@@ -279,14 +279,17 @@ def _rows(value):
     """
     text = value if isinstance(value, str) else as_text(value)
     lines = [line for line in text.splitlines() if line.strip()]
-    if len(lines) < 2 or "\t" not in lines[0]:
+    header_idx = next((i for i, line in enumerate(lines) if "\t" in line), None)
+    if header_idx is None or header_idx + 1 >= len(lines):
         return {"result": text}
-    header = [column.strip() for column in lines[0].split("\t")]
+    header = [column.strip() for column in lines[header_idx].split("\t")]
     items = [
         dict(zip(header, (cell.strip() for cell in line.split("\t"))))
-        for line in lines[1:]
+        for line in lines[header_idx + 1 :]
         if "\t" in line
     ]
+    if not items:
+        return {"result": text}
     return {"result": text, "columns": header, "items": items, "count": len(items)}
 
 

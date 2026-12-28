@@ -360,6 +360,23 @@ class TestEveryToolGoesThroughIt:
         assert shaped["items"][0] == {"ID": "k-1", "Name": "Python 3"}
         assert shaped["count"] == 2
 
+    def test_a_table_with_pagination_preamble_still_becomes_rows(self):
+        """list_files prepends a 'Showing X-Y of Z files' line before its TSV header."""
+        from jupyter_mcp_server.server import _rows
+
+        text = (
+            "Showing 1-2 of 2 files\n\n"
+            "Path\tType\tSize\tLast_Modified\n"
+            "a.py\tfile\t10 B\t2026-01-01\n"
+            "b.txt\tfile\t5 B\t2026-01-02"
+        )
+        shaped = _rows(text)
+        assert shaped["result"] == text
+        assert shaped["columns"] == ["Path", "Type", "Size", "Last_Modified"]
+        assert shaped["count"] == 2
+        assert shaped["items"][0]["Path"] == "a.py"
+        assert shaped["items"][1]["Path"] == "b.txt"
+
     def test_something_that_is_not_a_table_is_left_as_a_message(self):
         from jupyter_mcp_server.server import _rows
 
