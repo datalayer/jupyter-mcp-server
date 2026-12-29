@@ -18,6 +18,7 @@ place, so it keeps its inode: owner, group, ACLs and the read-only bit hold.
 
 import ast
 import inspect
+import json
 import os
 import sys
 from pathlib import Path
@@ -127,6 +128,35 @@ def test_a_read_only_notebook_is_refused_and_left_unchanged(tmp_path):
         assert _sources(path) == ["old"]
     finally:
         os.chmod(path, 0o644)
+
+
+@pytest.mark.asyncio
+async def test_a_notebook_that_cannot_be_encoded_is_left_unchanged(tmp_path):
+    """Half an emoji in an output is valid JSON but has no UTF-8 form. An edit
+    of another cell raises, and must not leave an empty file behind."""
+    path = tmp_path / "notebook.ipynb"
+    notebook = _notebook("old")
+    notebook.cells[0].outputs = [nbformat.v4.new_output("stream", text="cut \ud83d")]
+    notebook.cells.append(nbformat.v4.new_markdown_cell("notes"))
+    path.write_text(json.dumps(notebook), encoding="utf-8")
+    before = path.read_bytes()
+
+    with pytest.raises(UnicodeEncodeError):
+        await OverwriteCellSourceTool()._overwrite_cell_file(str(path), 1, "new")
+
+    assert path.read_bytes() == before
+
+
+def test_a_notebook_that_cannot_be_serialized_is_left_unchanged(tmp_path):
+    path = tmp_path / "notebook.ipynb"
+    write_notebook_file(path, _notebook("old"))
+    unserializable = _notebook("new")
+    unserializable.metadata["value"] = object()
+
+    with pytest.raises(TypeError):
+        write_notebook_file(path, unserializable)
+
+    assert _sources(path) == ["old"]
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="MAX_PATH under the pytest temp root")
