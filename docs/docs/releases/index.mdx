@@ -12,6 +12,20 @@ only. Upgrade with `pip install -U "jupyter-mcp-server>=2"`.
 
 :::
 
+## Jupyter MCP Server 2.3.10
+
+**A notebook that cannot be written is left as it was, not emptied.** In
+`JUPYTER_SERVER` mode the whole notebook text is built and checked before the
+file is opened, so an edit that fails (for example on an output holding half
+an emoji, which has no UTF-8 form) raises and leaves the file untouched (#567).
+
+**A notebook file is never seen half-written.** Every tool reads and writes a
+notebook through one place, in place and synchronously, so no call sees
+another's write half-done, and a file keeps its owner, group and read-only
+bit. The retry of an empty read in `execute_cell` is gone (#564).
+
+Thanks to [@vishalhabib99](https://github.com/vishalhabib99) for #567.
+
 ## Jupyter MCP Server 2.3.9
 
 **`read_cell` answers an out-of-range negative `cell_index`** in
