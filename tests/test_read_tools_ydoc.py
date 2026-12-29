@@ -164,6 +164,29 @@ class TestReadCellToolYDocFirst:
 
         assert "FILE_SOURCE" in "\n".join(result)
 
+    @pytest.mark.asyncio
+    async def test_out_of_range_negative_cell_index_returns_message(self, tmp_path, monkeypatch):
+        get_server_context().update(
+            context_type="JUPYTER_SERVER", serverapp=_FakeServerApp(str(tmp_path))
+        )
+        monkeypatch.setattr(
+            read_cell_tool_module, "resolve_notebook_path", lambda nm, name: ("nb.ipynb", None)
+        )
+        monkeypatch.setattr(
+            read_cell_tool_module,
+            "get_notebook_model",
+            _fake_get_notebook_model(_FakeNotebookModel(["ONLY_CELL"])),
+        )
+
+        result = await self.tool.execute(
+            mode=ServerMode.JUPYTER_SERVER,
+            contents_manager=_NoContentsManager(),
+            notebook_manager=None,
+            cell_index=-999,
+        )
+
+        assert result == "Cell index -999 is out of range. Notebook has 1 cells."
+
 
 class TestCellMutationFileFallback:
     """Exercise cell mutation against a notebook with no collaborative room."""
