@@ -84,7 +84,7 @@ async def test_reprovisioned_kernel_uses_notebook_api_path_not_absolute_file_pat
     tool = ExecuteCellTool()
     monkeypatch.setattr(
         tool,
-        "_read_notebook_file_with_retry",
+        "_read_notebook_file",
         read_notebook,
     )
     kernel_manager = RecordingKernelManager()

@@ -4,7 +4,6 @@
 
 import contextlib
 import uuid
-from pathlib import Path
 
 import nbformat
 import pytest
@@ -67,9 +66,9 @@ async def test_read_empty_notebook_still_rejects_a_nonzero_start_index():
 @pytest.mark.asyncio
 @timeout_wrapper(60)
 @pytest.mark.parametrize("mcp_server_url", ["jupyter_extension"], indirect=True)
-async def test_read_empty_notebook_over_mcp(mcp_server_url):
+async def test_read_empty_notebook_over_mcp(mcp_server_url, content_dir):
     filename = f"empty-{uuid.uuid4().hex}.ipynb"
-    path = Path("dev/content") / filename
+    path = content_dir / filename
     nbformat.write(nbformat.v4.new_notebook(), path)
     try:
         client = MCPClient(mcp_server_url, token="MY_TOKEN")

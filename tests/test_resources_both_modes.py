@@ -23,7 +23,6 @@ $ pytest tests/test_resources_both_modes.py -v
 
 import json
 import uuid
-from pathlib import Path
 
 import pytest
 from mcp.shared.exceptions import MCPError
@@ -33,10 +32,6 @@ from jupyter_mcp_server import resources
 from .test_common import MCPClient, timeout_wrapper
 
 CAPABILITIES_URI = "capabilities://"
-
-#: Where both fixtures root their Jupyter server, per `tests/conftest.py`.
-CONTENT_DIR = Path("dev/content")
-
 
 async def _templates(client: MCPClient) -> dict:
     result = await client._session.list_resource_templates()
@@ -89,7 +84,7 @@ async def test_a_notebook_reads_back_as_nbformat_json(mcp_client_parametrized: M
 @pytest.mark.asyncio
 @timeout_wrapper(90)
 async def test_a_cell_lists_its_outputs_by_uri_rather_than_inlining_them(
-    mcp_client_parametrized: MCPClient,
+    mcp_client_parametrized: MCPClient, content_dir
 ):
     """A cell that printed a megabyte would otherwise spend a megabyte of the
     client's context every time anybody read the cell.
@@ -98,7 +93,7 @@ async def test_a_cell_lists_its_outputs_by_uri_rather_than_inlining_them(
     predate nbformat 4.5 and have no cell ids to address.
     """
     notebook_file = f"resources_{uuid.uuid4().hex[:8]}.ipynb"
-    on_disk = CONTENT_DIR / notebook_file
+    on_disk = content_dir / notebook_file
     try:
         async with mcp_client_parametrized as client:
             await client.use_notebook("resources", notebook_file, mode="create")

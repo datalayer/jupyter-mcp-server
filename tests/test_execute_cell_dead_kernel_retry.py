@@ -132,7 +132,7 @@ async def test_execute_cell_starts_a_replacement_kernel_and_retries_once(monkeyp
     monkeypatch.setattr(ExecuteCellTool, "_write_outputs_to_cell", no_write)
 
     tool = ExecuteCellTool()
-    monkeypatch.setattr(tool, "_read_notebook_file_with_retry", read_notebook)
+    monkeypatch.setattr(tool, "_read_notebook_file", read_notebook)
     kernel_manager = StaleKernelManager()
 
     outputs = await tool.execute(

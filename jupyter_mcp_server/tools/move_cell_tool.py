@@ -7,7 +7,6 @@
 from pathlib import Path
 from typing import Any
 
-import nbformat
 from jupyter_server_client import JupyterServerClient
 
 from jupyter_mcp_server.models import Notebook, NotebookWindow
@@ -17,8 +16,10 @@ from jupyter_mcp_server.utils import (
     clean_notebook_outputs,
     get_notebook_model,
     notebook_transaction,
+    read_notebook_file,
     resolve_notebook_connection,
     resolve_notebook_path,
+    write_notebook_file,
 )
 from jupyter_mcp_server.utils import absolutize_under_root
 
@@ -113,8 +114,7 @@ class MoveCellTool(BaseTool):
         Returns:
             Tuple of (notebook, moved_cell_info)
         """
-        with open(notebook_path, encoding="utf-8") as f:
-            notebook = nbformat.read(f, as_version=4)
+        notebook = read_notebook_file(notebook_path)
 
         clean_notebook_outputs(notebook)
         self._validate_move(source_index, target_index, len(notebook.cells))
@@ -129,8 +129,7 @@ class MoveCellTool(BaseTool):
 
         if source_index != target_index:
             notebook.cells = self._apply_move(notebook.cells, source_index, target_index)
-            with open(notebook_path, "w", encoding="utf-8") as f:
-                nbformat.write(notebook, f)
+            write_notebook_file(notebook_path, notebook)
 
         return Notebook(**notebook), cell_info
 

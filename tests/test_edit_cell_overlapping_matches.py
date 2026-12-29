@@ -6,7 +6,6 @@
 
 import json
 import uuid
-from pathlib import Path
 
 import nbformat
 import pytest
@@ -46,9 +45,9 @@ def test_unique_match_and_explicit_replace_all_keep_working(replace_all, expecte
 
 @pytest.mark.asyncio
 @pytest.mark.timeout(90)
-async def test_overlapping_edit_is_refused_in_both_modes(mcp_client_parametrized):
+async def test_overlapping_edit_is_refused_in_both_modes(mcp_client_parametrized, content_dir):
     name = f"overlap_{uuid.uuid4().hex}"
-    path = Path("dev/content") / f"{name}.ipynb"
+    path = content_dir / f"{name}.ipynb"
     source = "# step\n# step\n# step\n"
     old_string = "# step\n# step\n"
     nbformat.write(nbformat.v4.new_notebook(cells=[nbformat.v4.new_code_cell(source)]), path)

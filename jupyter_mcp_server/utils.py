@@ -7,11 +7,13 @@ import contextlib
 import json
 import os
 import re
+import tempfile
 import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, cast
 
+import nbformat
 from code_sandboxes import CodeSandboxClient
 from mcp.types import ImageContent
 
@@ -675,6 +677,43 @@ _ANSI_ESCAPE = re.compile(
 def strip_ansi_codes(text: str) -> str:
     """Remove ANSI escape sequences from text."""
     return _ANSI_ESCAPE.sub("", text)
+
+
+def write_notebook_file(notebook_path: str | os.PathLike, notebook) -> None:
+    """Write a notebook so that nobody ever reads it half-written.
+
+    The notebook goes to a file of its own beside the target, which then takes
+    the target's place in one rename: whoever opens the path (Jupyter, the
+    file poller of a notebook room, the next tool call) reads the old notebook
+    or the new one, never the empty or partial file an in-place write exposes.
+    The target keeps its permissions.
+    """
+    path = os.fspath(notebook_path)
+    directory, name = os.path.split(path)
+    try:
+        mode = os.stat(path).st_mode & 0o7777
+    except FileNotFoundError:
+        umask = os.umask(0)
+        os.umask(umask)
+        mode = 0o666 & ~umask
+    fd, staging = tempfile.mkstemp(prefix=f".~{name}.", suffix=".tmp", dir=directory or ".")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
+            nbformat.write(notebook, handle)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.chmod(staging, mode)
+        os.replace(staging, path)
+    except BaseException:
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(staging)
+        raise
+
+
+def read_notebook_file(notebook_path: str | os.PathLike):
+    """Read a notebook file as nbformat 4."""
+    with open(notebook_path, encoding="utf-8") as handle:
+        return nbformat.read(handle, as_version=4)
 
 
 def clean_notebook_outputs(notebook):
@@ -2160,8 +2199,6 @@ async def execute_cell_local(
     Returns:
         List of formatted outputs (strings or ImageContent)
     """
-    import nbformat
-
     if logger is None:
         import logging
 
@@ -2245,8 +2282,7 @@ async def execute_cell_local(
         else:
             # File path - original logic
             # Read notebook as version 4 (latest) for consistency
-            with open(notebook_path, encoding="utf-8") as f:
-                notebook = nbformat.read(f, as_version=4)
+            notebook = read_notebook_file(notebook_path)
 
             # Clean transient fields from outputs
             clean_notebook_outputs(notebook)
@@ -2307,8 +2343,7 @@ async def execute_cell_local(
                     )
 
             # Write notebook back
-            with open(notebook_path, "w", encoding="utf-8") as f:
-                nbformat.write(notebook, f)
+            write_notebook_file(notebook_path, notebook)
 
             logger.info(f"Cell {cell_index} executed and notebook updated")
             return outputs

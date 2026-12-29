@@ -108,7 +108,7 @@ def jupyter_server_mode(monkeypatch):
     monkeypatch.setattr(ExecuteCellTool, "_write_outputs_to_cell", no_write)
 
     tool = ExecuteCellTool()
-    monkeypatch.setattr(tool, "_read_notebook_file_with_retry", read_notebook)
+    monkeypatch.setattr(tool, "_read_notebook_file", read_notebook)
     return tool, stack
 
 

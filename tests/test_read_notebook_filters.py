@@ -11,7 +11,6 @@ be handed straight to the cell tools, and pagination counts matching cells.
 
 import contextlib
 import uuid
-from pathlib import Path
 from typing import Any, cast
 
 import nbformat
@@ -471,9 +470,9 @@ async def _call_expecting_error(client: MCPClient, arguments: dict[str, Any]) ->
 
 @pytest.mark.asyncio
 @timeout_wrapper(60)
-async def test_read_notebook_selector_over_mcp(mcp_server_url):
+async def test_read_notebook_selector_over_mcp(mcp_server_url, content_dir):
     filename = f"selector-{uuid.uuid4().hex}.ipynb"
-    path = Path("dev/content") / filename
+    path = content_dir / filename
     notebook = nbformat.v4.new_notebook()
     notebook.cells = [
         nbformat.v4.new_markdown_cell("# Load with read_csv", metadata={"tags": ["mycustomtag"]}),
@@ -516,9 +515,9 @@ async def test_read_notebook_selector_over_mcp(mcp_server_url):
 
 @pytest.mark.asyncio
 @timeout_wrapper(60)
-async def test_read_notebook_filters_over_mcp(mcp_server_url):
+async def test_read_notebook_filters_over_mcp(mcp_server_url, content_dir):
     filename = f"filters-{uuid.uuid4().hex}.ipynb"
-    path = Path("dev/content") / filename
+    path = content_dir / filename
     notebook = nbformat.v4.new_notebook()
     notebook.cells = [
         nbformat.v4.new_markdown_cell("# Load the data"),

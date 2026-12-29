@@ -16,8 +16,10 @@ from jupyter_mcp_server.tools._base import BaseTool, ServerMode
 from jupyter_mcp_server.utils import (
     clean_notebook_outputs,
     get_notebook_model,
+    read_notebook_file,
     resolve_notebook_connection,
     resolve_notebook_path,
+    write_notebook_file,
 )
 from jupyter_mcp_server.utils import absolutize_under_root
 
@@ -119,10 +121,9 @@ class InsertCellTool(BaseTool):
             ValueError: When cell_type is invalid
         """
         # Read notebook file
-        with open(notebook_path, encoding="utf-8") as f:
-            # as_version converts the major version only, so nbformat_minor stays
-            # whatever the file declared.
-            notebook = nbformat.read(f, as_version=4)
+        # as_version converts the major version only, so nbformat_minor stays
+        # whatever the file declared.
+        notebook = read_notebook_file(notebook_path)
 
         # Clean any transient fields from existing outputs (kernel protocol field not in nbformat schema)
         clean_notebook_outputs(notebook)
@@ -150,8 +151,7 @@ class InsertCellTool(BaseTool):
         notebook.cells.insert(actual_index, new_cell)
 
         # Write back to file
-        with open(notebook_path, "w", encoding="utf-8") as f:
-            nbformat.write(notebook, f)
+        write_notebook_file(notebook_path, notebook)
 
         notebook = Notebook(**notebook)
 
