@@ -204,6 +204,18 @@ def _installed_extensions(named: Sequence[str]) -> Iterator[McpExtension]:
         yield extension
 
 
+def _scoped_server(name: str, instructions: str | None) -> Any:
+    """Build each toolset's server as a
+    :class:`~jupyter_mcp_server.server.ScopedMCPServer`, never a plain one.
+
+    Imported here, not at the top: the server module reads this module's
+    manager while it is being imported.
+    """
+    from jupyter_mcp_server.server import scoped_server
+
+    return scoped_server(name, instructions)
+
+
 class ExtensionManager:
     """Discover, register and coordinate :class:`JupyterMCPExtension` plugins.
 
@@ -214,7 +226,19 @@ class ExtensionManager:
     """
 
     def __init__(self, host: McpHost | None = None) -> None:
-        self._host = host or McpHost(name="jupyter-mcp-server")
+        if host is None:
+            host = McpHost(name="jupyter-mcp-server", server_factory=_scoped_server)
+        elif host.server_factory is not _scoped_server:
+            # A server this host builds serves the notebook tools, resources
+            # and prompts lifted from the module server. Built as a plain
+            # `MCPServer` it would serve them with no delegated-scope check
+            # and no caller identity (GHSA-3rmq-4j45-mgfw): refuse the host.
+            raise ValueError(
+                "An ExtensionManager host builds its servers with "
+                "jupyter_mcp_server.extensions._scoped_server; this host has "
+                f"another server_factory ({host.server_factory!r})"
+            )
+        self._host = host
         self._extensions: dict[str, McpExtension] = {}
         self._started = False
         self._discovered = False

@@ -224,14 +224,33 @@ A store implements five methods:
 class TaskStore(Protocol):
     async def create(self, record: TaskRecord) -> TaskRecord: ...
     async def get(self, task_id: str) -> TaskRecord | None: ...
-    async def list(self, *, limit: int = 50) -> list[TaskRecord]: ...
+    async def list(self, *, owner: str, limit: int = 50) -> list[TaskRecord]: ...
     async def update(self, task_id: str, **changes) -> TaskRecord | None: ...
-    async def find_by_key(self, idempotency_key: str) -> TaskRecord | None: ...
+    async def find_by_key(self, idempotency_key: str, *, owner: str) -> TaskRecord | None: ...
 ```
 
 `get` and `find_by_key` are both responsible for retention: a task past its
 `ttl` is answered as absent by each, and freeing the key is what lets a client
 reuse it.
+
+A store keeps two fields of each `TaskRecord` the server uses for
+authorization: `owner`, the creating principal (`Identity.principal()`, user and
+client), and `scopes`, the delegated scopes the task's tool needed. `list`
+answers only the records of `owner`, and `find_by_key` looks up a key within
+`owner` only, so two principals using the same key get two tasks. `owner` is
+a required keyword argument, so a store written for 2.3.6 fails with a
+`TypeError` on its first call. It does not silently serve every principal's
+tasks.
+
+## Who may see a task
+
+A task answers only to the principal that created it, and only while that
+caller still holds the scopes the task's tool needed. To anyone else,
+`tasks/get`, `tasks/result` and `tasks/cancel` answer **no such task**, the
+same answer as for an expired task, and `tasks/list` leaves the task out.
+Before an idempotency key is looked up or a task is created, the server
+checks the tool's own scope requirement. A replay can't return a result that
+the same `tools/call` would refuse. See [Identity](/security/identity).
 
 ## An extension, for now
 

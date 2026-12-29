@@ -8,6 +8,6 @@
 pydantic-ai[bedrock,mcp]>=2.35.0
 fastmcp-slim[client]>=4.0.0b1,<5
 jupyterlab
-jupyter-server-nbmodel>=0.3.0
+jupyter-server-nbmodel>=1.0.0
 jupyter-mcp-tools
 ipykernel

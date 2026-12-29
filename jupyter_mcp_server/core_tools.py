@@ -120,12 +120,20 @@ class CoreToolsExtension(McpExtension):
 
     def on_server(self, server: Any) -> None:
         """Furnish a built server with everything else this one registers."""
-        from jupyter_mcp_server.server import mcp  # noqa: PLC0415
+        from jupyter_mcp_server.server import ScopedMCPServer, mcp  # noqa: PLC0415
 
         if server is mcp:
             # The module server already has its own; putting them back would
             # be a no-op at best and a duplicate-registration warning at worst.
             return
+        if not isinstance(server, ScopedMCPServer):
+            # The notebook resources and `jupyter_cite` read contents. On a
+            # server that checks no delegated scope they would be served to
+            # any caller (GHSA-3rmq-4j45-mgfw), so they are not put there.
+            raise TypeError(
+                f"Refusing to furnish {type(server).__name__}: a built server must be "
+                "a ScopedMCPServer, which checks the caller's delegated scopes"
+            )
         furnish(server, mcp)
 
     def _lift(self) -> list[ToolSpec]:

@@ -79,6 +79,10 @@ issue scopes such as:
 | `notebooks:write` | Add, edit, and delete cells |
 | `code:execute` | Execute code in a sandbox |
 | `data:read` | Read datasets and datasources |
+| `server:manage` | Use the operator routes `PUT /api/connect` and `DELETE /api/stop` |
+
+A scoped token without `server:manage` is refused on the operator routes with
+`403 insufficient_scope`. Give it only to operator clients. No tool needs it.
 
 A scope does not select a particular Notebook or dataset. Your authorization
 layer must still check object-level permissions for the user identified by the

@@ -18,6 +18,7 @@ from mcp.server import MCPServer
 from mcp.server.auth.provider import AccessToken
 from mcp.server.mcpserver import Context
 from mcp.server.mcpserver.exceptions import ResourceError, ToolError, UnexpectedToolError
+from mcp.shared.exceptions import MCPError
 from mcp.types import ImageContent, ToolAnnotations
 from pydantic import Field
 from starlette.applications import Starlette
@@ -38,6 +39,7 @@ from jupyter_mcp_server.enroll import auto_enroll_document
 from jupyter_mcp_server.extensions import get_extension_manager
 from jupyter_mcp_server.revalidation import revalidation_extension
 from mcp.types import (
+    INVALID_PARAMS,
     EmptyResult,
     SetLevelRequestParams,
     SubscribeRequestParams,
@@ -55,7 +57,7 @@ from jupyter_mcp_server.results import (
 from jupyter_mcp_server.tasks import tasks_extension
 from jupyter_mcp_server.hooks import with_hooks
 from jupyter_mcp_server.jupyter_extension.context import get_server_context
-from jupyter_mcp_server.identity import current_identity
+from jupyter_mcp_server.identity import current_identity, identity_from_access_token
 from jupyter_mcp_server.jupyter_extension import authz
 from jupyter_mcp_server.log import logger
 from jupyter_mcp_server.models import DocumentCodeSandbox
@@ -232,6 +234,30 @@ async def enforce_management_route_security(
                 },
             )
 
+        # A valid token is not an operator's token. A delegated one (OAuth,
+        # scoped) has to carry the management scope: connecting repoints
+        # every later call and its forwarded credential, and stopping ends
+        # every notebook, sandbox and room (GHSA-wppc-9r2w-4xc5). An
+        # unscoped token (--mcp-token) is the operator's and keeps working.
+        denied = authz.scope_denial_reason(
+            identity_from_access_token(access_token), authz.MANAGEMENT_ROUTE_REQUIREMENT
+        )
+        if denied:
+            logger.warning("Refused %s: %s", path, denied)
+            scope = " ".join(authz.MANAGEMENT_ROUTE_REQUIREMENT.scopes)
+            return JSONResponse(
+                {
+                    "error": "insufficient_scope",
+                    "error_description": f"{path} needs the '{scope}' scope: {denied}",
+                },
+                status_code=403,
+                headers={
+                    "WWW-Authenticate": (
+                        f'Bearer error="insufficient_scope", scope="{scope}"'
+                    )
+                },
+            )
+
     return None
 
 
@@ -322,7 +348,24 @@ def _outputs(value):
     }
 
 
-class MCPServerWithCORS(MCPServer):
+class ScopedMCPServer(MCPServer):
+    """An ``MCPServer`` that checks the caller's delegated scopes itself.
+
+    Every tool call, resource read and prompt is held to the requirement
+    :mod:`~jupyter_mcp_server.jupyter_extension.authz` names for it, from the
+    identity of the request (a context variable: no I/O, O(1)). Its
+    application publishes that identity with
+    :class:`~jupyter_mcp_server.identity.IdentityMiddleware`, so the caller's
+    own forwarded credential reaches the document and sandbox servers.
+
+    The module server is one (through :class:`MCPServerWithCORS`), and so is
+    every server a host builds per toolset — the
+    :class:`~jupyter_mcp_server.extensions.ExtensionManager` host makes them
+    with :func:`scoped_server`. The checks therefore travel with the tools,
+    resources and prompts lifted onto a built server instead of staying on the
+    one class that used to carry them (GHSA-3rmq-4j45-mgfw).
+    """
+
     async def list_tools(self, *arguments, **keywords):
         """The tools, in a deterministic order — by name.
 
@@ -373,6 +416,53 @@ class MCPServerWithCORS(MCPServer):
             raise ResourceError(f"Not allowed to read {uri}: {denied}")
         return await super().read_resource(uri, context)
 
+    async def get_prompt(self, name, arguments=None, context=None):
+        """Render a prompt, if the caller's delegated scopes allow it.
+
+        ``jupyter_cite`` returns cell sources, so it needs what ``read_cell``
+        needs (GHSA-3g5c-39rw-mghw). Checked before rendering, so a refused
+        caller learns nothing about which notebooks are connected.
+        """
+        denied = authz.scope_denial_reason(current_identity(), authz.requirement_for_prompt(name))
+        if denied:
+            logger.warning("Refused prompts/get of %r: %s", name, denied)
+            raise MCPError(
+                code=INVALID_PARAMS, message=f"Not allowed to get prompt {name}: {denied}"
+            )
+        return await super().get_prompt(name, arguments, context)
+
+    def streamable_http_app(
+        self, *, json_response: bool = False, stateless_http: bool = True, **kwargs
+    ) -> Starlette:
+        """The SDK application, publishing the caller's identity per request.
+
+        Stateless by default, so that each request runs in its own context
+        and :class:`~jupyter_mcp_server.identity.IdentityMiddleware` sees the
+        caller of *that* request rather than whoever opened the session.
+        Authentication itself is whoever serves this application: the
+        module server adds it below, a host's application (``create_mcp_app``)
+        puts its OAuth in front.
+        """
+        app = super().streamable_http_app(
+            json_response=json_response, stateless_http=stateless_http, **kwargs
+        )
+        # Added first, so it ends up innermost: Starlette builds the stack with
+        # the last added outermost, and this has to run *after* the
+        # authentication has put the verified caller in the scope.
+        # Without it a tool cannot tell who it is acting for, and every request
+        # uses the single credential the process was configured with.
+        from jupyter_mcp_server.identity import IdentityMiddleware
+
+        app.add_middleware(IdentityMiddleware)
+        return app
+
+
+def scoped_server(name: str, instructions: str | None) -> ScopedMCPServer:
+    """The ``server_factory`` of the extension manager's host."""
+    return ScopedMCPServer(name=name, version=__version__, instructions=instructions)
+
+
+class MCPServerWithCORS(ScopedMCPServer):
     def streamable_http_app(
         self, *, json_response: bool = False, stateless_http: bool = True, **kwargs
     ) -> Starlette:
@@ -390,18 +480,10 @@ class MCPServerWithCORS(MCPServer):
         # when _token_verifier is set, but NOT the AuthenticationMiddleware
         # that actually validates Bearer tokens — that requires settings.auth
         # which we don't use). Add it here directly.
+        # IdentityMiddleware is added by ScopedMCPServer, innermost.
         app = super().streamable_http_app(
             json_response=json_response, stateless_http=stateless_http, **kwargs
         )
-
-        # Added first, so it ends up innermost: Starlette builds the stack with
-        # the last added outermost, and this has to run *after* the
-        # authentication below has put the verified caller in the scope.
-        # Without it a tool cannot tell who it is acting for, and every request
-        # uses the single credential the process was configured with.
-        from jupyter_mcp_server.identity import IdentityMiddleware
-
-        app.add_middleware(IdentityMiddleware)
 
         app.add_middleware(
             ManagementRouteSecurityMiddleware,

@@ -105,6 +105,20 @@ class Identity:
     def describe(self) -> str:
         return f"{self.username} via {self.client_id or 'direct'}"
 
+    def principal(self) -> str:
+        """Who owns what this caller creates: the user *and* the client.
+
+        Two agents of one user are two principals, so one cannot read or
+        cancel the other's task (GHSA-gv2m-429j-j3v5). Not the token: a
+        worker sees a user's token rotate while their tasks run.
+        """
+        return f"{self.username}\x1f{self.client_id}"
+
+
+def principal_of(identity: Identity | None) -> str:
+    """:meth:`Identity.principal`, or ``""`` for an unauthenticated caller."""
+    return identity.principal() if identity is not None else ""
+
 
 #: The identity of the request being served, so a tool can consult it without
 #: every tool signature having to carry it.
