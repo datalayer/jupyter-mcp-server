@@ -926,6 +926,7 @@
           "pattern": {
             "default": "",
             "description": "Glob pattern to filter file paths",
+            "maxLength": 256,
             "type": "string"
           }
         },

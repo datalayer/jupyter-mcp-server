@@ -26,7 +26,12 @@ unfiltered. Thanks to [@zzado](https://github.com/zzado) for the report and
 the fix.
 
 **`list_files` reports a directory it cannot list** in `JUPYTER_SERVER` mode,
-instead of answering with an empty listing.
+instead of answering with an empty listing. An error row is listed whatever the
+`pattern`, so a failed listing never reads as one with no match. The `pattern`
+argument advertises its 256-character limit in `tools/list`.
+
+**The MCPB bundle requires `jupyter-mcp-server>=2.3.8`**, so it never launches
+a server without these fixes.
 
 ## Jupyter MCP Server 2.3.7
 

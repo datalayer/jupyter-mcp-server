@@ -8,5 +8,5 @@ version = "2.3.8"
 description = "Jupyter MCP Server - MCPB bundle for one-click installation in Claude Desktop"
 requires-python = ">=3.11"
 dependencies = [
-    "jupyter-mcp-server>=1.0.0",
+    "jupyter-mcp-server>=2.3.8",
 ]
