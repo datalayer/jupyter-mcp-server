@@ -51,3 +51,26 @@ async def test_an_unreadable_subdirectory_keeps_the_rest_of_the_listing(tmp_path
         ("locked", "error"),
         ("notes.txt", "file"),
     ]
+
+
+@pytest.mark.asyncio
+async def test_a_pattern_never_hides_an_error(tmp_path):
+    manager = LargeFileManager(root_dir=str(tmp_path))
+
+    listed = await ListFilesTool().execute(
+        mode=ServerMode.JUPYTER_SERVER, contents_manager=manager, path="missing", pattern="*.py"
+    )
+
+    row = listed.splitlines()[-1].split("\t")
+    assert row[:2] == ["missing", "error"]
+
+
+def test_the_pattern_advertises_its_length_limit():
+    import asyncio
+
+    from jupyter_mcp_server.server import mcp
+    from jupyter_mcp_server.tools.list_files_tool import MAX_GLOB_PATTERN_LENGTH
+
+    tools = {tool.name: tool for tool in asyncio.run(mcp.list_tools())}
+    pattern = tools["list_files"].input_schema["properties"]["pattern"]
+    assert pattern["maxLength"] == MAX_GLOB_PATTERN_LENGTH

@@ -377,12 +377,14 @@ class ListFilesTool(BaseTool):
         if matcher is not None:
             # Match against the path as listed from `path` ('*.py' for the files
             # directly in `path`) as well as the full path, so a pattern that spells
-            # out the directory ('work/*.py') keeps matching.
+            # out the directory ('work/*.py') keeps matching. An error row always
+            # stays: a listing that failed must not read as one with no match.
             prefix = path.strip("/")
             all_files = [
                 f
                 for f in all_files
-                if matcher.match(f["path"])
+                if f["type"] == "error"
+                or matcher.match(f["path"])
                 or (
                     bool(prefix)
                     and f["path"].startswith(prefix + "/")

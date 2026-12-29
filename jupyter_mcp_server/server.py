@@ -99,6 +99,7 @@ from jupyter_mcp_server.tools import (
     UseNotebookByNameTool,
     UseNotebookTool,
 )
+from jupyter_mcp_server.tools.list_files_tool import MAX_GLOB_PATTERN_LENGTH
 from jupyter_mcp_server.utils import (
     create_code_sandbox,
     ensure_code_sandbox_alive,
@@ -915,7 +916,9 @@ async def list_files(
     limit: Annotated[
         int, Field(description="Maximum number of items to return (0 means no limit)", ge=0)
     ] = 25,
-    pattern: Annotated[str, Field(description="Glob pattern to filter file paths")] = "",
+    pattern: Annotated[
+        str, Field(description="Glob pattern to filter file paths", max_length=MAX_GLOB_PATTERN_LENGTH)
+    ] = "",
 ) -> TableAnswer:
     """
     List all files and directories recursively in the Jupyter server's file system.

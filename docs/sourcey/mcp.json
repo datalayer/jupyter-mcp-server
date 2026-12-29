@@ -3,7 +3,7 @@
   "mcpVersion": "2025-11-25",
   "server": {
     "name": "Jupyter MCP Server",
-    "version": "2.3.7"
+    "version": "2.3.8"
   },
   "capabilities": {
     "logging": {},
@@ -926,6 +926,7 @@
           "pattern": {
             "default": "",
             "description": "Glob pattern to filter file paths",
+            "maxLength": 256,
             "type": "string"
           }
         },
