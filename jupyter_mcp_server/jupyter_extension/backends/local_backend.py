@@ -353,30 +353,36 @@ class LocalBackend(Backend):
         outputs = []
         start_time = asyncio.get_event_loop().time()
 
-        while True:
-            if asyncio.get_event_loop().time() - start_time > timeout_seconds:
-                raise TimeoutError(f"Cell execution exceeded {timeout_seconds} seconds")
+        try:
+            while True:
+                if asyncio.get_event_loop().time() - start_time > timeout_seconds:
+                    raise TimeoutError(f"Cell execution exceeded {timeout_seconds} seconds")
 
-            try:
-                msg = await asyncio.wait_for(
-                    asyncio.to_thread(client.get_iopub_msg, timeout=1), timeout=2
-                )
+                try:
+                    msg = await asyncio.wait_for(
+                        asyncio.to_thread(client.get_iopub_msg, timeout=1), timeout=2
+                    )
 
-                msg_type = msg["header"]["msg_type"]
+                    if msg.get("parent_header", {}).get("msg_id") != msg_id:
+                        continue
 
-                if msg_type == "status":
-                    if msg["content"]["execution_state"] == "idle":
-                        break
-                elif msg_type in ["execute_result", "display_data"]:
-                    outputs.append(msg["content"])
-                elif msg_type == "stream":
-                    outputs.append(msg["content"])
-                elif msg_type == "error":
-                    outputs.append(msg["content"])
-            except asyncio.TimeoutError:
-                continue
-            except Exception:
-                break
+                    msg_type = msg["header"]["msg_type"]
+
+                    if msg_type == "status":
+                        if msg["content"]["execution_state"] == "idle":
+                            break
+                    elif msg_type in ["execute_result", "display_data"]:
+                        outputs.append(msg["content"])
+                    elif msg_type == "stream":
+                        outputs.append(msg["content"])
+                    elif msg_type == "error":
+                        outputs.append(msg["content"])
+                except asyncio.TimeoutError:
+                    continue
+                except Exception:
+                    break
+        finally:
+            client.stop_channels()
 
         # Update cell with outputs
         content = await self.get_notebook_content(path)
