@@ -154,3 +154,51 @@ async def test_execute_cell_rejects_missing_kernel_before_client_creation():
 
     with pytest.raises(RuntimeError, match="Kernel 'missing' is not running"):
         await backend.execute_cell("notebook.ipynb", 0, "missing")
+
+
+class _FakeKernelClient:
+    def __init__(self, messages):
+        self._messages = iter(messages)
+        self.stopped = False
+        self.session = type("Session", (), {"session": "orig"})()
+
+    def execute(self, source):
+        return "target-msg-id"
+
+    def get_iopub_msg(self, timeout=1):
+        return next(self._messages)
+
+    def stop_channels(self):
+        self.stopped = True
+
+
+class _FakeKernelManagerWithClient:
+    def __init__(self, client):
+        self._client = client
+
+    def __contains__(self, kernel_id):
+        return kernel_id == "k1"
+
+    def get_kernel(self, kernel_id):
+        return type("Kernel", (), {"client": lambda _self: self._client})()
+
+
+@pytest.mark.asyncio
+async def test_execute_cell_filters_by_parent_msg_id_and_stops_channels():
+    messages = [
+        {"header": {"msg_type": "stream"}, "parent_header": {"msg_id": "other-id"}, "content": {"name": "stdout", "text": "wrong\n"}},
+        {"header": {"msg_type": "status"}, "parent_header": {"msg_id": "other-id"}, "content": {"execution_state": "idle"}},
+        {"header": {"msg_type": "stream"}, "parent_header": {"msg_id": "target-msg-id"}, "content": {"name": "stdout", "text": "right\n"}},
+        {"header": {"msg_type": "status"}, "parent_header": {"msg_id": "target-msg-id"}, "content": {"execution_state": "idle"}},
+    ]
+    cm = SyncContentsManager()
+    client = _FakeKernelClient(messages)
+    backend = LocalBackend(_FakeServerApp(cm))
+    backend.kernel_manager = _FakeKernelManagerWithClient(client)
+
+    await backend.execute_cell("notebook.ipynb", 0, "k1")
+
+    assert cm.saved
+    saved_outputs = cm.saved[-1][1]["content"]["cells"][0]["outputs"]
+    assert saved_outputs == [{"name": "stdout", "text": "right\n"}]
+    assert client.stopped is True
