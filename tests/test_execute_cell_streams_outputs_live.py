@@ -52,8 +52,6 @@ import pytest
 
 from .conftest import JUPYTER_TOKEN
 
-CONTENT_DIR = Path("dev/content")
-
 #: How long a streamed output may take to reach the notebook once printed.
 #: Live, it takes well under a second; this only absorbs a loaded CI machine.
 STREAM_GRACE_SECONDS = 10
@@ -93,7 +91,7 @@ class Running:
 
 
 @pytest.fixture
-def scratch(tmp_path) -> Scratch:
+def scratch(tmp_path, content_dir) -> Scratch:
     notebook_file = f"streaming_{uuid.uuid4().hex[:8]}.ipynb"
     yield Scratch(
         file=notebook_file,
@@ -105,7 +103,7 @@ def scratch(tmp_path) -> Scratch:
     )
     # On Windows the server can still have the notebook open for its final
     # save after an interrupt. Only retry a sharing violation (WinError 32).
-    path = CONTENT_DIR / notebook_file
+    path = content_dir / notebook_file
     deadline = time.monotonic() + 2
     while True:
         try:

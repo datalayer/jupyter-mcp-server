@@ -7,7 +7,6 @@
 from pathlib import Path
 from typing import Any
 
-import nbformat
 from jupyter_server_client import JupyterServerClient
 
 from jupyter_mcp_server.notebook_manager import NotebookManager
@@ -15,8 +14,10 @@ from jupyter_mcp_server.tools._base import BaseTool, ServerMode
 from jupyter_mcp_server.utils import (
     clean_notebook_outputs,
     get_notebook_model,
+    read_notebook_file,
     resolve_notebook_connection,
     resolve_notebook_path,
+    write_notebook_file,
 )
 from jupyter_mcp_server.utils import absolutize_under_root
 
@@ -92,8 +93,7 @@ class DeleteCellTool(BaseTool):
             List of deleted cells
         """
         # Read notebook file as version 4 for consistency
-        with open(notebook_path, encoding="utf-8") as f:
-            notebook = nbformat.read(f, as_version=4)
+        notebook = read_notebook_file(notebook_path)
 
         clean_notebook_outputs(notebook)
 
@@ -114,8 +114,7 @@ class DeleteCellTool(BaseTool):
             notebook.cells.pop(cell_index)
 
         # Write back to file
-        with open(notebook_path, "w", encoding="utf-8") as f:
-            nbformat.write(notebook, f)
+        write_notebook_file(notebook_path, notebook)
 
         return deleted_cells
 

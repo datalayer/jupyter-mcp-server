@@ -29,12 +29,14 @@ from jupyter_mcp_server.utils import (
     get_jupyter_ydoc,
     loro_room,
     loro_room_notebook,
+    read_notebook_file,
     resolve_notebook_connection,
     resolve_notebook_path,
     safe_extract_outputs,
     settle_timed_out_execution,
     track_pending_execution,
     wait_for_code_sandbox_idle,
+    write_notebook_file,
 )
 from jupyter_mcp_server.utils import absolutize_under_root
 
@@ -51,40 +53,10 @@ def _resolve_target_notebook_context(notebook_manager, notebook_name: str | None
 class ExecuteCellTool(BaseTool):
     """Execute a cell with configurable timeout and optional streaming progress updates"""
 
-    async def _read_notebook_file_with_retry(self, notebook_path: str, retries: int = 4):
-        """Read a notebook file, retrying transient parse failures during writes.
-
-        Jupyter can briefly expose an empty or partially-written notebook file
-        between write phases; retry a few times before failing.
-        """
-        last_error: Exception | None = None
-        for attempt in range(retries + 1):
-            try:
-                with open(notebook_path, encoding="utf-8") as f:
-                    return nbformat.read(f, as_version=4)
-            except Exception as error:
-                last_error = error
-                error_text = str(error)
-                is_transient_parse_error = (
-                    "does not appear to be JSON" in error_text or "Expecting value" in error_text
-                )
-                if not is_transient_parse_error or attempt >= retries:
-                    raise
-                backoff = 0.05 * (attempt + 1)
-                logger.debug(
-                    "Notebook parse failed for %s (attempt %s/%s): %s; retrying in %.2fs",
-                    notebook_path,
-                    attempt + 1,
-                    retries + 1,
-                    error,
-                    backoff,
-                )
-                await asyncio.sleep(backoff)
-
-        # Unreachable under normal flow, but keeps typing explicit.
-        if last_error is not None:
-            raise last_error
-        raise RuntimeError(f"Unable to read notebook: {notebook_path}")
+    async def _read_notebook_file(self, notebook_path: str):
+        """Read the notebook file, once. This server's own writes are
+        synchronous (`write_notebook_file`), so none is half-done while it reads."""
+        return read_notebook_file(notebook_path)
 
     @staticmethod
     async def _kernel_exists(kernel_manager, kernel_id: str | None) -> bool:
@@ -151,8 +123,7 @@ class ExecuteCellTool(BaseTool):
         restart mid-session).
         """
 
-        with open(notebook_path, encoding="utf-8") as f:
-            notebook = nbformat.read(f, as_version=4)
+        notebook = read_notebook_file(notebook_path)
 
         # Handle negative indices (e.g., -1 for last cell)
         num_cells = len(notebook.cells)
@@ -227,8 +198,7 @@ class ExecuteCellTool(BaseTool):
             if output.get("output_type") == "execute_result":
                 output["execution_count"] = cell.execution_count
 
-        with open(notebook_path, "w", encoding="utf-8") as f:
-            nbformat.write(notebook, f)
+        write_notebook_file(notebook_path, notebook)
 
         logger.info(f"Wrote {len(outputs)} outputs to cell {cell_index} in {notebook_path}")
 
@@ -411,7 +381,7 @@ class ExecuteCellTool(BaseTool):
                 # Notebook not open - use file-based approach
                 logger.info(f"Notebook {file_id} not open, using file mode")
 
-                notebook = await self._read_notebook_file_with_retry(notebook_path)
+                notebook = await self._read_notebook_file(notebook_path)
 
                 num_cells = len(notebook.cells)
                 if cell_index >= num_cells:

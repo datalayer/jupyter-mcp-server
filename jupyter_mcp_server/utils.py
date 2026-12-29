@@ -12,6 +12,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, cast
 
+import nbformat
 from code_sandboxes import CodeSandboxClient
 from mcp.types import ImageContent
 
@@ -675,6 +676,24 @@ _ANSI_ESCAPE = re.compile(
 def strip_ansi_codes(text: str) -> str:
     """Remove ANSI escape sequences from text."""
     return _ANSI_ESCAPE.sub("", text)
+
+
+def write_notebook_file(notebook_path: str | os.PathLike, notebook) -> None:
+    """Write a notebook file in place, as Jupyter's own save does.
+
+    The file keeps its inode, so its owner, group, ACLs and read-only bit
+    hold as they are. It is written synchronously, on the event loop's
+    thread with no await, so no other tool call of this server runs while it
+    is half-written: reads and writes of this process never interleave.
+    """
+    with open(notebook_path, "w", encoding="utf-8") as handle:
+        nbformat.write(notebook, handle)
+
+
+def read_notebook_file(notebook_path: str | os.PathLike):
+    """Read a notebook file as nbformat 4."""
+    with open(notebook_path, encoding="utf-8") as handle:
+        return nbformat.read(handle, as_version=4)
 
 
 def clean_notebook_outputs(notebook):
@@ -2160,8 +2179,6 @@ async def execute_cell_local(
     Returns:
         List of formatted outputs (strings or ImageContent)
     """
-    import nbformat
-
     if logger is None:
         import logging
 
@@ -2245,8 +2262,7 @@ async def execute_cell_local(
         else:
             # File path - original logic
             # Read notebook as version 4 (latest) for consistency
-            with open(notebook_path, encoding="utf-8") as f:
-                notebook = nbformat.read(f, as_version=4)
+            notebook = read_notebook_file(notebook_path)
 
             # Clean transient fields from outputs
             clean_notebook_outputs(notebook)
@@ -2307,8 +2323,7 @@ async def execute_cell_local(
                     )
 
             # Write notebook back
-            with open(notebook_path, "w", encoding="utf-8") as f:
-                nbformat.write(notebook, f)
+            write_notebook_file(notebook_path, notebook)
 
             logger.info(f"Cell {cell_index} executed and notebook updated")
             return outputs

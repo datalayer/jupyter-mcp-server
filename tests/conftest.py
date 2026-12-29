@@ -16,11 +16,13 @@ This module provides:
 
 import logging
 import os
+import shutil
 import socket
 import subprocess
 import time
 import uuid
 from http import HTTPStatus
+from pathlib import Path
 
 import nbformat
 import pytest
@@ -29,6 +31,20 @@ import requests
 from requests.exceptions import ConnectionError
 
 JUPYTER_TOKEN = "MY_TOKEN"
+
+#: The notebooks that ship with the repo, copied into each server's own root.
+CONTENT_SOURCE = Path("dev/content")
+
+#: The session's Jupyter servers, each serving its own copy of CONTENT_SOURCE.
+#: Two servers on one directory write each other's files: a notebook room of
+#: one polls the file, merges what the other wrote and saves it again, and
+#: Jupyter saves by truncating the file in place, so the other server could
+#: read it empty.
+CONTENT_SERVERS = (
+    "jupyter_server",
+    "jupyter_server_with_extension",
+    "jupyter_server_with_extension_otel",
+)
 
 
 def _find_free_port():
@@ -140,7 +156,40 @@ def _start_server(
 
 
 @pytest.fixture(scope="session")
-def jupyter_server():
+def content_roots(tmp_path_factory):
+    """One copy of the shipped notebooks per Jupyter server of the session."""
+    roots = {}
+    for server in CONTENT_SERVERS:
+        root = tmp_path_factory.mktemp(f"content_{server}")
+        shutil.copytree(
+            CONTENT_SOURCE,
+            root,
+            dirs_exist_ok=True,
+            ignore=shutil.ignore_patterns(".ipynb_checkpoints"),
+        )
+        roots[server] = root
+    return roots
+
+
+@pytest.fixture
+def content_dir(request, content_roots):
+    """The root of the Jupyter server this test's MCP client talks to.
+
+    A notebook a test writes for the server to open goes here. The
+    standalone MCP server (``mcp_server`` mode) reaches the plain
+    ``jupyter_server``; ``jupyter_extension`` mode is the extension's own.
+    """
+    callspec = getattr(request.node, "callspec", None)
+    params = callspec.params if callspec is not None else {}
+    if params.get("mcp_server_url_otel") == "jupyter_extension":
+        return content_roots["jupyter_server_with_extension_otel"]
+    if params.get("mcp_server_url") == "jupyter_extension":
+        return content_roots["jupyter_server_with_extension"]
+    return content_roots["jupyter_server"]
+
+
+@pytest.fixture(scope="session")
+def jupyter_server(content_roots):
     """Start the Jupyter server and returns its URL
 
     This is a session-scoped fixture that starts a single Jupyter Lab instance
@@ -167,7 +216,7 @@ def jupyter_server():
             "--ip",
             host,
             "--ServerApp.root_dir",
-            "./dev/content",
+            str(content_roots["jupyter_server"]),
             "--no-browser",
         ],
         readiness_endpoint="/api",
@@ -180,7 +229,7 @@ def jupyter_server():
 ###############################################################################
 
 
-def _jupyter_extension_command(host, port, otel_file=""):
+def _jupyter_extension_command(host, port, root_dir, otel_file=""):
     """Build the ``jupyter lab`` command with the MCP extension enabled."""
     cmd = [
         "jupyter",
@@ -192,7 +241,7 @@ def _jupyter_extension_command(host, port, otel_file=""):
         "--ip",
         host,
         "--ServerApp.root_dir",
-        "./dev/content",
+        str(root_dir),
         "--no-browser",
         "--ServerApp.jpserver_extensions",
         '{"jupyter_mcp_server": True}',
@@ -273,7 +322,7 @@ def _yield_mcp_url(request, extension_fixture, name_suffix="", otel_file=""):
 
 
 @pytest.fixture(scope="session")
-def jupyter_server_with_extension():
+def jupyter_server_with_extension(content_roots):
     """Start Jupyter server with MCP extension loaded (JUPYTER_SERVER mode)
 
     This fixture starts Jupyter Lab with the jupyter_mcp_server extension enabled,
@@ -290,7 +339,9 @@ def jupyter_server_with_extension():
         name="JupyterLab+MCP",
         host=host,
         port=port,
-        command=_jupyter_extension_command(host, port),
+        command=_jupyter_extension_command(
+            host, port, content_roots["jupyter_server_with_extension"]
+        ),
         readiness_endpoint="/api",
         max_retries=10,
     )
@@ -424,7 +475,7 @@ def otel_spans_file(tmp_path_factory):
 
 
 @pytest.fixture(scope="session")
-def jupyter_server_with_extension_otel(otel_spans_file, tmp_path_factory):
+def jupyter_server_with_extension_otel(otel_spans_file, tmp_path_factory, content_roots):
     """JupyterLab with MCP extension + OTel (port 8890)."""
     if not TEST_JUPYTER_SERVER:
         pytest.skip("TEST_JUPYTER_SERVER is disabled")
@@ -436,7 +487,12 @@ def jupyter_server_with_extension_otel(otel_spans_file, tmp_path_factory):
         name="JupyterLab+MCP+OTel",
         host=host,
         port=port,
-        command=_jupyter_extension_command(host, port, otel_file=otel_spans_file),
+        command=_jupyter_extension_command(
+            host,
+            port,
+            content_roots["jupyter_server_with_extension_otel"],
+            otel_file=otel_spans_file,
+        ),
         readiness_endpoint="/api",
         max_retries=10,
         stderr_file=stderr_log,

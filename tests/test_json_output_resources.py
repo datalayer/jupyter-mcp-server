@@ -7,7 +7,6 @@
 import contextlib
 import json
 import uuid
-from pathlib import Path
 
 import nbformat
 import pytest
@@ -16,8 +15,6 @@ from jupyter_mcp_server import resources
 
 from .test_common import MCPClient, timeout_wrapper
 from .test_resources_both_modes import _read
-
-CONTENT_DIR = Path("dev/content")
 
 
 @pytest.mark.parametrize("mimetype", ["application/json", "application/vnd.example+json"])
@@ -42,9 +39,11 @@ def test_multiline_rich_text_is_still_joined():
 
 @pytest.mark.asyncio
 @timeout_wrapper(60)
-async def test_json_output_resources_preserve_their_values(mcp_client_parametrized: MCPClient):
+async def test_json_output_resources_preserve_their_values(
+    mcp_client_parametrized: MCPClient, content_dir
+):
     notebook_file = f"json_resources_{uuid.uuid4().hex[:8]}.ipynb"
-    on_disk = CONTENT_DIR / notebook_file
+    on_disk = content_dir / notebook_file
     values = [{"ok": True, "missing": None}, [1, 2]]
     mimetypes = ["application/json", "application/vnd.example+json"]
     cell = nbformat.v4.new_code_cell(
