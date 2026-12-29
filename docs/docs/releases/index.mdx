@@ -12,6 +12,22 @@ only. Upgrade with `pip install -U "jupyter-mcp-server>=2"`.
 
 :::
 
+## Jupyter MCP Server 2.3.8
+
+**`list_files` matches glob patterns in linear time**
+([GHSA-f926-mhxh-jmqq](https://github.com/datalayer/jupyter-mcp-server/security/advisories/GHSA-f926-mhxh-jmqq)).
+A pattern such as `'**' * 16 + 'Z'` made the regex the server built from it
+backtrack exponentially, which blocked the Jupyter Server's event loop and
+every other request on it. Patterns are now matched by a small state machine
+that reads each path once, so the work is at most the path length times the
+pattern length, and a pattern is at most 256 characters. An invalid or
+overlong pattern is an error: `list_files` no longer lists every file
+unfiltered. Thanks to [@zzado](https://github.com/zzado) for the report and
+the fix.
+
+**`list_files` reports a directory it cannot list** in `JUPYTER_SERVER` mode,
+instead of answering with an empty listing.
+
 ## Jupyter MCP Server 2.3.7
 
 This release fixes four security advisories. The server now checks every
