@@ -4,6 +4,7 @@
 
 import asyncio
 import contextlib
+import io
 import json
 import os
 import re
@@ -685,9 +686,18 @@ def write_notebook_file(notebook_path: str | os.PathLike, notebook) -> None:
     hold as they are. It is written synchronously, on the event loop's
     thread with no await, so no other tool call of this server runs while it
     is half-written: reads and writes of this process never interleave.
+
+    Opening the file empties it, so the whole text is made first: a notebook
+    that cannot be serialized or encoded raises and leaves the file as it was.
     """
+    buffer = io.StringIO()
+    nbformat.write(notebook, buffer)
+    text = buffer.getvalue()
+    # A lone surrogate, which a "\ud83d" escape in the file reads back as, has
+    # no UTF-8 form: found here rather than halfway through the write.
+    text.encode("utf-8")
     with open(notebook_path, "w", encoding="utf-8") as handle:
-        nbformat.write(notebook, handle)
+        handle.write(text)
 
 
 def read_notebook_file(notebook_path: str | os.PathLike):
