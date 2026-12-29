@@ -392,3 +392,14 @@ def test_document_id_from_ws_url_reads_the_room():
     # than writing into the wrong (or no) document.
     assert document_id_from_ws_url("") is None
     assert document_id_from_ws_url(None) is None
+
+
+def test_httpx_execute_transport_uses_bounded_default_timeout():
+    from jupyter_mcp_server.utils import _HttpxExecuteTransport
+
+    transport = _HttpxExecuteTransport("http://127.0.0.1:8888", token="t")
+    timeout = transport._client.timeout
+    assert timeout.connect is not None and timeout.connect > 0
+    assert timeout.read is not None and timeout.read > 0
+    assert timeout.write is not None and timeout.write > 0
+    assert timeout.pool is not None and timeout.pool > 0
