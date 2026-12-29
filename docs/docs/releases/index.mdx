@@ -12,6 +12,21 @@ only. Upgrade with `pip install -U "jupyter-mcp-server>=2"`.
 
 :::
 
+## Jupyter MCP Server 2.3.9
+
+**`read_cell` answers an out-of-range negative `cell_index`** in
+`JUPYTER_SERVER` mode with the usual out-of-range message, instead of an
+`IndexError` (#561).
+
+**Calls to an ExecutionStack HTTP runtime time out.** The client now has
+bounded connect, read, write and pool timeouts, so a runtime that stalls
+without closing its connection no longer hangs a call forever (#560).
+
+**The local backend's cell execution reads only its own messages** and always
+stops its kernel client channels when it returns or fails (#562).
+
+Thanks to [@mannansainicyber](https://github.com/mannansainicyber) for the three fixes.
+
 ## Jupyter MCP Server 2.3.8
 
 **`list_files` matches glob patterns in linear time**
