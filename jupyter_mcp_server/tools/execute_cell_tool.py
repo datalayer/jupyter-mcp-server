@@ -54,8 +54,8 @@ class ExecuteCellTool(BaseTool):
     """Execute a cell with configurable timeout and optional streaming progress updates"""
 
     async def _read_notebook_file(self, notebook_path: str):
-        """Read the notebook file. Every writer in this server replaces it in
-        one rename (`write_notebook_file`), so it is never seen half-written."""
+        """Read the notebook file, once. This server's own writes are
+        synchronous (`write_notebook_file`), so none is half-done while it reads."""
         return read_notebook_file(notebook_path)
 
     @staticmethod

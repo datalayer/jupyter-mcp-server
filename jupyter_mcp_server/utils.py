@@ -7,7 +7,6 @@ import contextlib
 import json
 import os
 import re
-import tempfile
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -680,34 +679,15 @@ def strip_ansi_codes(text: str) -> str:
 
 
 def write_notebook_file(notebook_path: str | os.PathLike, notebook) -> None:
-    """Write a notebook so that nobody ever reads it half-written.
+    """Write a notebook file in place, as Jupyter's own save does.
 
-    The notebook goes to a file of its own beside the target, which then takes
-    the target's place in one rename: whoever opens the path (Jupyter, the
-    file poller of a notebook room, the next tool call) reads the old notebook
-    or the new one, never the empty or partial file an in-place write exposes.
-    The target keeps its permissions.
+    The file keeps its inode, so its owner, group, ACLs and read-only bit
+    hold as they are. It is written synchronously, on the event loop's
+    thread with no await, so no other tool call of this server runs while it
+    is half-written: reads and writes of this process never interleave.
     """
-    path = os.fspath(notebook_path)
-    directory, name = os.path.split(path)
-    try:
-        mode = os.stat(path).st_mode & 0o7777
-    except FileNotFoundError:
-        umask = os.umask(0)
-        os.umask(umask)
-        mode = 0o666 & ~umask
-    fd, staging = tempfile.mkstemp(prefix=f".~{name}.", suffix=".tmp", dir=directory or ".")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
-            nbformat.write(notebook, handle)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.chmod(staging, mode)
-        os.replace(staging, path)
-    except BaseException:
-        with contextlib.suppress(FileNotFoundError):
-            os.remove(staging)
-        raise
+    with open(notebook_path, "w", encoding="utf-8") as handle:
+        nbformat.write(notebook, handle)
 
 
 def read_notebook_file(notebook_path: str | os.PathLike):
