@@ -1719,13 +1719,26 @@ class _HttpxExecuteTransport:
     and error. Built lazily so importing this module needs no HTTP client.
     """
 
-    def __init__(self, base_url: str, token: str | None, auth_headers: dict | None = None):
+    def __init__(
+        self,
+        base_url: str,
+        token: str | None,
+        auth_headers: dict | None = None,
+        timeout: float | None = None,
+    ):
         import httpx  # noqa: PLC0415 - optional, only when no transport is injected
 
         headers = dict(auth_headers or {})
         if token:
             headers.setdefault("Authorization", f"token {token}")
-        self._client = httpx.AsyncClient(base_url=base_url.rstrip("/"), headers=headers, timeout=None)
+        effective_timeout = (
+            httpx.Timeout(connect=10.0, read=60.0, write=10.0, pool=10.0)
+            if timeout is None
+            else timeout
+        )
+        self._client = httpx.AsyncClient(
+            base_url=base_url.rstrip("/"), headers=headers, timeout=effective_timeout
+        )
 
     async def _send(self, method: str, path: str, json=None):
         response = await self._client.request(method, path, json=json)
