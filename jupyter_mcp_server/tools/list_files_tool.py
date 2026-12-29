@@ -27,34 +27,130 @@ def format_size(size_bytes: int) -> str:
 
 _GLOB_TOKEN = re.compile(r"\*\*/|\*\*|[*?]|\[!?\]?[^\]]*\]")
 
+# The pattern comes from the MCP client. Matching is at worst linear in the path
+# length times the pattern length, so the length cap bounds the work per path.
+MAX_GLOB_PATTERN_LENGTH = 256
 
-def compile_glob(pattern: str) -> re.Pattern:
-    """Compile a glob pattern into a regex that knows where the directories are.
+# Token kinds.
+_LITERAL = 0  # one given character
+_ONE = 1  # '?': any one character but '/'
+_CLASS = 2  # '[...]': one character, not '/', accepted by the class
+_STAR = 3  # '*': any run of characters without '/'
+_GLOBSTAR = 4  # '**': any run of characters but a newline
+_DIRSTAR = 5  # '**/': zero or more 'name/' segments
+_WILDCARDS = (_STAR, _GLOBSTAR, _DIRSTAR)
+
+
+class GlobMatcher:
+    """Match paths against a glob pattern in time linear in the path length.
+
+    A regex translation would backtrack exponentially on patterns such as
+    ``'**' * 16 + 'Z'`` and stall the server's event loop. Here the set of
+    positions reachable in the pattern is advanced one character at a time, so
+    each path costs at most ``len(path) * len(pattern)`` steps.
+    The paths in one listing share most of their characters, so the steps are
+    cached (a lazily built DFA); the cache is bounded and simply starts over.
+    """
+
+    _CACHE_LIMIT = 1024
+
+    def __init__(self, tokens: list[tuple[int, Any]]):
+        self._tokens = tokens
+        self._start = frozenset(self._close({0}))
+        self._steps: dict[tuple[frozenset[int], str], frozenset[int]] = {}
+
+    def _close(self, states: set[int]) -> set[int]:
+        # The wildcards may also match nothing: from one, the next token is reachable.
+        stack = list(states)
+        end = len(self._tokens)
+        while stack:
+            state = stack.pop()
+            if state < end and self._tokens[state][0] in _WILDCARDS:
+                if state + 1 not in states:
+                    states.add(state + 1)
+                    stack.append(state + 1)
+        return states
+
+    def _advance(self, state: int, char: str) -> int | None:
+        """Return the state after reading ``char`` in ``state``, or None if there is none."""
+        end = len(self._tokens)
+        if state > end:
+            # Inside a 'name/' of the '**/' at state - end - 1: a '/' ends the name.
+            return state - end - 1 if char == "/" else state
+        if state == end:
+            return None
+        kind, value = self._tokens[state]
+        if kind == _LITERAL:
+            return state + 1 if char == value else None
+        if kind == _GLOBSTAR:
+            return state if char != "\n" else None
+        if char == "/":
+            return None
+        if kind == _STAR:
+            return state
+        if kind == _DIRSTAR:
+            return end + 1 + state
+        # '?', or a class that accepts the character.
+        return state + 1 if kind == _ONE or value(char) else None
+
+    def _step(self, states: frozenset[int], char: str) -> frozenset[int]:
+        following = set()
+        for state in states:
+            advanced = self._advance(state, char)
+            if advanced is not None:
+                following.add(advanced)
+        return frozenset(self._close(following))
+
+    def match(self, path: str) -> bool:
+        """Return whether the whole of ``path`` matches the pattern."""
+        # State i: before token i. State end + 1 + i: inside a 'name/' of the '**/' at i.
+        steps = self._steps
+        states = self._start
+        for char in path:
+            following = steps.get((states, char))
+            if following is None:
+                if len(steps) >= self._CACHE_LIMIT:
+                    steps.clear()
+                following = steps[(states, char)] = self._step(states, char)
+            if not following:
+                return False
+            states = following
+        return len(self._tokens) in states
+
+
+def compile_glob(pattern: str) -> GlobMatcher:
+    """Compile a glob pattern into a matcher that knows where the directories are.
 
     ``*`` and ``?`` stop at a ``/``, ``**/`` stands for any number of leading
     directories including none, and ``**`` spans the rest of the path.
+
+    Raises ValueError for a pattern longer than ``MAX_GLOB_PATTERN_LENGTH``.
     """
-    parts = []
+    if len(pattern) > MAX_GLOB_PATTERN_LENGTH:
+        raise ValueError(f"longer than {MAX_GLOB_PATTERN_LENGTH} characters")
+    tokens: list[tuple[int, Any]] = []
     index = 0
     for token in _GLOB_TOKEN.finditer(pattern):
-        parts.append(re.escape(pattern[index : token.start()]))
+        tokens.extend((_LITERAL, char) for char in pattern[index : token.start()])
         text = token.group()
         if text == "**/":
-            parts.append(r"(?:[^/]+/)*")
+            tokens.append((_DIRSTAR, None))
         elif text == "**":
-            parts.append(r".*")
+            tokens.append((_GLOBSTAR, None))
         elif text == "*":
-            parts.append(r"[^/]*")
+            tokens.append((_STAR, None))
         elif text == "?":
-            parts.append(r"[^/]")
+            tokens.append((_ONE, None))
+        elif text in ("[]", "[!]"):
+            # fnmatch finds no closing bracket in these and reads them literally.
+            tokens.extend((_LITERAL, char) for char in text)
         else:
-            # fnmatch handles literal ']', '^', malformed classes and reversed ranges.
-            # Drop its end anchor so the rest of the path can still match.
-            translated = fnmatch.translate(text).removesuffix(r"\Z").removesuffix(r"\z")
-            parts.append(r"(?!/)" + translated)
+            # fnmatch handles literal ']', '^', malformed classes and reversed ranges;
+            # its regex for a class matches exactly one character (or none at all).
+            tokens.append((_CLASS, re.compile(fnmatch.translate(text)).match))
         index = token.end()
-    parts.append(re.escape(pattern[index:]))
-    return re.compile("".join(parts) + r"\Z")
+    tokens.extend((_LITERAL, char) for char in pattern[index:])
+    return GlobMatcher(tokens)
 
 
 def _list_files_mcp(
@@ -245,7 +341,19 @@ class ListFilesTool(BaseTool):
         Returns:
             Tab-separated table with columns: Path, Type, Size, Last_Modified
             Includes pagination info header.
+
+        Raises:
+            ValueError: If `pattern` is invalid or too long.
         """
+        # Compile the pattern before listing anything: a bad one is an error, never
+        # an unfiltered listing.
+        matcher = None
+        if pattern:
+            try:
+                matcher = compile_glob(pattern)
+            except Exception as e:
+                raise ValueError(f"Invalid glob pattern: {e}") from e
+
         # Get all files based on mode
         if mode == ServerMode.JUPYTER_SERVER and contents_manager is not None:
             # Local mode: use contents_manager directly
@@ -266,25 +374,21 @@ class ListFilesTool(BaseTool):
         all_files.sort(key=lambda x: x["path"])
 
         # Apply glob pattern filter if provided
-        if pattern:
-            try:
-                matcher = compile_glob(pattern)
-                # Match against the path as listed from `path` ('*.py' for the files
-                # directly in `path`) as well as the full path, so a pattern that spells
-                # out the directory ('work/*.py') keeps matching.
-                prefix = path.strip("/")
-                all_files = [
-                    f
-                    for f in all_files
-                    if matcher.match(f["path"])
-                    or (
-                        bool(prefix)
-                        and f["path"].startswith(prefix + "/")
-                        and matcher.match(f["path"][len(prefix) + 1 :])
-                    )
-                ]
-            except Exception:
-                result += f"[WARNING] Invalid glob pattern '{pattern}', skipping pattern filter. \n"
+        if matcher is not None:
+            # Match against the path as listed from `path` ('*.py' for the files
+            # directly in `path`) as well as the full path, so a pattern that spells
+            # out the directory ('work/*.py') keeps matching.
+            prefix = path.strip("/")
+            all_files = [
+                f
+                for f in all_files
+                if matcher.match(f["path"])
+                or (
+                    bool(prefix)
+                    and f["path"].startswith(prefix + "/")
+                    and matcher.match(f["path"][len(prefix) + 1 :])
+                )
+            ]
 
         # Calculate pagination
         total_files = len(all_files)

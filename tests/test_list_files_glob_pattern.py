@@ -16,11 +16,19 @@ These tests drive ``ListFilesTool.execute`` against the real
 ones the contents API really reports.
 """
 
+import re
+import time
+
 import pytest
 from jupyter_server.services.contents.largefilemanager import LargeFileManager
 
+from jupyter_mcp_server.tools import list_files_tool
 from jupyter_mcp_server.tools._base import ServerMode
-from jupyter_mcp_server.tools.list_files_tool import ListFilesTool
+from jupyter_mcp_server.tools.list_files_tool import (
+    MAX_GLOB_PATTERN_LENGTH,
+    ListFilesTool,
+    compile_glob,
+)
 
 _NOTEBOOK = b'{"cells": [], "metadata": {}, "nbformat": 4, "nbformat_minor": 5}'
 
@@ -149,3 +157,79 @@ async def test_pattern_is_relative_to_the_listed_directory(content_root):
 async def test_pattern_may_still_spell_out_the_listed_directory(content_root, path):
     """A pattern that already includes the directory keeps matching, as it did."""
     assert await _matching(content_root, "work/*.py", path=path) == ["work/helper.py"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "pattern",
+    ["**" * 16 + "Z", "*a" * 16 + "Z", "**/" * 16 + "Z", "*?" * 30 + "Z"],
+)
+async def test_repeated_wildcards_do_not_backtrack(tmp_path, pattern):
+    """Runs of wildcards against a path that does not match return at once.
+
+    Translated straight to a regex, '**' * 16 + 'Z' took far longer than this
+    test's budget on a 24-character name, and the filter runs on the server's
+    event loop.
+    """
+    (tmp_path / ("a" * 20 + ".txt")).write_text("x = 1\n", encoding="utf-8")
+    (tmp_path / "work").mkdir()
+    (tmp_path / "work" / ("a" * 20 + ".py")).write_text("y = 2\n", encoding="utf-8")
+
+    start = time.perf_counter()
+    listing = await ListFilesTool().execute(
+        mode=ServerMode.JUPYTER_SERVER,
+        contents_manager=LargeFileManager(root_dir=str(tmp_path)),
+        max_depth=1,
+        limit=0,
+        pattern=pattern,
+    )
+
+    assert time.perf_counter() - start < 1
+    assert "No files matching pattern" in listing
+
+
+@pytest.mark.parametrize(
+    ("pattern", "path", "expected"),
+    [
+        ("**Z", "a/b/Z", True),
+        ("a**", "a/b/c", True),
+        ("**/c", "c", True),
+        ("**/c", "a/b/c", True),
+        ("**/c", "/c", False),
+        ("a/**/c", "a/c", True),
+        ("a/**/c", "a//c", False),
+        ("*/c", "a/b/c", False),
+        ("?", "/", False),
+        ("[/]x", "/x", False),
+        ("**/**/c", "a/b/c", True),
+        ("**a**", "x/a/y", True),
+        ("*a*a*a*a*a*a*a*a", "a" * 8, True),
+        ("*a*a*a*a*a*a*a*a", "a" * 7, False),
+    ],
+)
+def test_matcher_keeps_the_glob_semantics(pattern, path, expected):
+    """The matcher keeps the semantics tested above."""
+    assert bool(compile_glob(pattern).match(path)) is expected
+
+
+@pytest.mark.asyncio
+async def test_overlong_pattern_is_an_error(content_root):
+    """A pattern past the length cap fails the call; it never lists unfiltered."""
+    assert await _matching(content_root, "*" * MAX_GLOB_PATTERN_LENGTH) != []
+
+    with pytest.raises(ValueError, match="Invalid glob pattern: longer than") as error:
+        await _matching(content_root, "*" * (MAX_GLOB_PATTERN_LENGTH + 1))
+    assert "top.py" not in str(error.value)
+
+
+@pytest.mark.asyncio
+async def test_pattern_that_does_not_compile_is_an_error(content_root, monkeypatch):
+    """Whatever makes a pattern fail to compile, the call fails with it."""
+
+    def fail(text):
+        raise re.error("bad character class")
+
+    monkeypatch.setattr(list_files_tool.fnmatch, "translate", fail)
+    with pytest.raises(ValueError, match="Invalid glob pattern: bad character class") as error:
+        await _matching(content_root, "[ab].py")
+    assert "top.py" not in str(error.value)
