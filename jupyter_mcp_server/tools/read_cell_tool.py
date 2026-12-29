@@ -101,7 +101,7 @@ class ReadCellTool(BaseTool):
             raise ValueError(f"Invalid mode or missing required clients: mode={mode}")
 
         if cell is None:
-            if cell_index >= len(notebook):
+            if cell_index < -len(notebook) or cell_index >= len(notebook):
                 return (
                     f"Cell index {cell_index} is out of range. Notebook has {len(notebook)} cells."
                 )
