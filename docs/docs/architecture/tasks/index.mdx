@@ -183,7 +183,8 @@ go and look at.
 ## Retention
 
 A finished task is kept for its `ttl` — 15 minutes by default, capped at 24
-hours — and is then gone. Asking for an expired task answers **no such task**,
+hours — and is then gone. The `ttl` counts from the moment the work ends, so a
+cell that ran for an hour is still there to be read when it finishes. Asking for an expired task answers **no such task**,
 the same answer as for one that never existed. That is deliberate:
 distinguishing the two would tell a caller that an id they invented happens to
 have existed.
@@ -229,8 +230,8 @@ class TaskStore(Protocol):
     async def find_by_key(self, idempotency_key: str, *, owner: str) -> TaskRecord | None: ...
 ```
 
-`get` and `find_by_key` are both responsible for retention: a task past its
-`ttl` is answered as absent by each, and freeing the key is what lets a client
+`get` and `find_by_key` are both responsible for retention: a task that ended
+longer ago than its `ttl` is answered as absent by each, and freeing the key is what lets a client
 reuse it.
 
 A store keeps two fields of each `TaskRecord` the server uses for

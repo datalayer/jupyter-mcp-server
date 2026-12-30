@@ -255,6 +255,74 @@ async def test_a_task_still_running_does_not_expire(store):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("ending", ["completed", "failed", "cancelled"])
+async def test_a_task_that_ran_past_its_ttl_is_still_there_when_it_ends(
+    extension, store, ending
+):
+    """Retention starts when the work ends. Counted from the start, a cell that
+    runs longer than the ttl expires in the instant it ends, and the client
+    that was told to come back for the result is told there is no such task."""
+    release = asyncio.Event()
+
+    async def call_next(ctx):
+        await release.wait()
+        if ending == "failed":
+            raise RuntimeError("boom")
+        return {"content": "done"}
+
+    created = await extension.intercept_tool_call(
+        call(task=TaskMetadata(ttl=60_000)), object(), call_next
+    )
+    task_id = created.task.task_id
+    await settle()
+    (await store.get(task_id)).started_monotonic -= 3600  # an hour of work
+
+    if ending == "cancelled":
+        await extension._handle_cancel(object(), _Params(task_id))
+    release.set()
+    await settle()
+
+    assert (await extension._handle_get(object(), _Params(task_id))).status == ending
+    assert [task.task_id for task in await store.list(owner="")] == [task_id]
+    if ending == "completed":
+        assert await extension._handle_result(object(), _Params(task_id)) == {"content": "done"}
+
+
+@pytest.mark.asyncio
+async def test_a_later_update_does_not_restart_the_retention(store):
+    """A cancelled task is written to again as its work unwinds."""
+    await store.create(TaskRecord(task_id="tsk_1", ttl=60_000))
+    record = await store.update("tsk_1", status="cancelled")
+    record.finished_monotonic -= 3600
+    await store.update("tsk_1", result=["what it printed"])
+    assert await store.get("tsk_1") is None
+
+
+@pytest.mark.asyncio
+async def test_a_retry_after_a_long_task_does_not_run_the_work_again(extension, store):
+    """The key lives as long as the task does, so a task that expired as it
+    ended had the client's retry pay for the same long cell twice."""
+    ran = []
+    release = asyncio.Event()
+
+    async def call_next(ctx):
+        ran.append(1)
+        await release.wait()
+        return {"content": "done"}
+
+    first = await extension.intercept_tool_call(keyed("k1"), object(), call_next)
+    await settle()
+    (await store.get(first.task.task_id)).started_monotonic -= 3600
+    release.set()
+    await settle()
+
+    again = await extension.intercept_tool_call(keyed("k1"), object(), call_next)
+    await settle()
+    assert again.task.task_id == first.task.task_id
+    assert ran == [1]
+
+
+@pytest.mark.asyncio
 async def test_a_task_that_never_existed_and_one_that_expired_answer_the_same(
     extension, store
 ):
@@ -498,7 +566,7 @@ async def test_an_expired_task_frees_its_key(extension, store):
     await settle()
     record = await store.get(first.task.task_id)
     record.ttl = 1
-    record.started_monotonic -= 10
+    record.finished_monotonic -= 10
 
     again = await extension.intercept_tool_call(keyed("k1"), object(), call_next)
     await settle()
