@@ -19,9 +19,12 @@ index.** In `JUPYTER_SERVER` mode, for a notebook that is not open, other tool
 calls are served while a cell runs: a cell inserted, deleted or moved above it
 no longer receives its outputs and execution count. The cell is found by its
 id; if it is gone, the outputs are not written (a warning is logged) and the
-tool still returns them. In a notebook without cell ids (older than nbformat
-4.5), the outputs are written only if the cell at that index still has the
-source that ran (#566).
+tool still returns them. When the id is not found (a notebook older than
+nbformat 4.5 has none, and a deleted cell's is gone), the outputs are written
+only if the cell at that index still has the source that ran. One limit
+follows: if the cell that ran is deleted and a cell with the very same source
+now sits at its index, that cell receives the outputs, without a warning
+(#566).
 
 Thanks to [@ENEFB](https://github.com/ENEFB) for #566.
 
