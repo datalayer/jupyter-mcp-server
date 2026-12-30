@@ -4,6 +4,7 @@
 
 """cite from a notebook."""
 
+from pathlib import Path
 from typing import Any
 
 from jupyter_core.utils import ensure_async
@@ -13,6 +14,7 @@ from mcp.server.mcpserver import UserMessage
 from jupyter_mcp_server.models import Notebook
 from jupyter_mcp_server.notebook_manager import NotebookManager
 from jupyter_mcp_server.tools._base import BaseTool, ServerMode
+from jupyter_mcp_server.utils import absolutize_under_root, get_notebook_model
 
 
 class JupyterCitePrompt(BaseTool):
@@ -152,15 +154,28 @@ class JupyterCitePrompt(BaseTool):
             )
 
         if mode == ServerMode.JUPYTER_SERVER and contents_manager is not None:
-            # Local mode: read notebook directly from file system
+            # Local mode: try the live YDoc first (collaborative session), same
+            # as read_notebook and read_cell, so a citation right after a write
+            # sees it instead of the on-disk copy the autosave hasn't flushed yet.
             notebook_path = notebook_manager.get_notebook_path(notebook_name)
 
-            model = await ensure_async(
-                contents_manager.get(notebook_path, content=True, type="notebook")
-            )
-            if "content" not in model:
-                raise ValueError(f"Could not read notebook content from {notebook_path}")
-            notebook = Notebook(**model["content"])
+            from jupyter_mcp_server.jupyter_extension.context import get_server_context
+
+            serverapp = get_server_context().serverapp
+            ydoc_path = notebook_path
+            if serverapp and not Path(ydoc_path).is_absolute():
+                ydoc_path = absolutize_under_root(serverapp, ydoc_path)
+
+            nb_model = await get_notebook_model(serverapp, ydoc_path) if serverapp else None
+            if nb_model:
+                notebook = Notebook(**nb_model.as_dict())
+            else:
+                model = await ensure_async(
+                    contents_manager.get(notebook_path, content=True, type="notebook")
+                )
+                if "content" not in model:
+                    raise ValueError(f"Could not read notebook content from {notebook_path}")
+                notebook = Notebook(**model["content"])
         elif mode == ServerMode.MCP_SERVER and notebook_manager is not None:
             # Remote mode: prefer Contents API for deterministic citations
             # across tests/workflows, then fall back to WebSocket state.

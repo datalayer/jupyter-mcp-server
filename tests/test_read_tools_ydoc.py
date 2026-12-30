@@ -24,6 +24,7 @@ $ pytest tests/test_read_tools_ydoc.py -v
 import nbformat
 import pytest
 
+import jupyter_mcp_server.tools.jupyter_cite_prompt as jupyter_cite_prompt_module
 import jupyter_mcp_server.tools.read_cell_tool as read_cell_tool_module
 import jupyter_mcp_server.tools.read_notebook_tool as read_notebook_tool_module
 from jupyter_mcp_server.jupyter_extension.context import get_server_context
@@ -31,6 +32,7 @@ from jupyter_mcp_server.tools import (
     overwrite_cell_source_tool as overwrite_cell_source_tool_module,
 )
 from jupyter_mcp_server.tools._base import ServerMode
+from jupyter_mcp_server.tools.jupyter_cite_prompt import JupyterCitePrompt
 from jupyter_mcp_server.tools.overwrite_cell_source_tool import OverwriteCellSourceTool
 from jupyter_mcp_server.tools.read_cell_tool import ReadCellTool
 from jupyter_mcp_server.tools.read_notebook_tool import ReadNotebookTool
@@ -288,3 +290,58 @@ class TestReadNotebookToolYDocFirst:
         )
 
         assert "FILE_SOURCE" in result
+
+
+class TestJupyterCitePromptYDocFirst:
+    def setup_method(self):
+        self.prompt = JupyterCitePrompt()
+
+    @pytest.mark.asyncio
+    async def test_cites_live_ydoc_over_stale_file(self, tmp_path, monkeypatch):
+        """An edited cell and one not yet saved are both cited from the YDoc."""
+        _write_notebook(str(tmp_path / "nb.ipynb"), ["OLD_SOURCE"])
+        get_server_context().update(
+            context_type="JUPYTER_SERVER", serverapp=_FakeServerApp(str(tmp_path))
+        )
+        monkeypatch.setattr(
+            jupyter_cite_prompt_module,
+            "get_notebook_model",
+            _fake_get_notebook_model(_FakeNotebookModel(["NEW_SOURCE", "UNSAVED_CELL"])),
+        )
+
+        [message] = await self.prompt.execute(
+            mode=ServerMode.JUPYTER_SERVER,
+            contents_manager=_NoContentsManager(),
+            notebook_manager=_FakeNotebookManager("nb", "nb.ipynb"),
+            cell_indices="0-1",
+            notebook_name="nb",
+            prompt="explain",
+        )
+
+        assert "NEW_SOURCE" in message.content.text
+        assert "UNSAVED_CELL" in message.content.text
+        assert "OLD_SOURCE" not in message.content.text
+
+    @pytest.mark.asyncio
+    async def test_falls_back_to_file_when_no_ydoc_room(self, tmp_path, monkeypatch):
+        """No collaborative session open -> unchanged fallback to the on-disk file."""
+        _write_notebook(str(tmp_path / "nb.ipynb"), ["FILE_SOURCE"])
+        get_server_context().update(
+            context_type="JUPYTER_SERVER", serverapp=_FakeServerApp(str(tmp_path))
+        )
+        monkeypatch.setattr(
+            jupyter_cite_prompt_module,
+            "get_notebook_model",
+            _fake_get_notebook_model(None),
+        )
+
+        [message] = await self.prompt.execute(
+            mode=ServerMode.JUPYTER_SERVER,
+            contents_manager=_FileContentsManager(tmp_path),
+            notebook_manager=_FakeNotebookManager("nb", "nb.ipynb"),
+            cell_indices="0",
+            notebook_name="nb",
+            prompt="explain",
+        )
+
+        assert "FILE_SOURCE" in message.content.text
