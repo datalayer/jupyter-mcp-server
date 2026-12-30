@@ -4,6 +4,7 @@
 
 """List all files and directories tool."""
 
+import asyncio
 import fnmatch
 import re
 from typing import Any
@@ -361,7 +362,10 @@ class ListFilesTool(BaseTool):
         elif mode == ServerMode.MCP_SERVER and sandbox_server_client is not None:
             # Remote mode: reuse the shared, authenticated HTTP client
             # (a client built fresh here carries no session cookies).
-            all_files = _list_files_mcp(sandbox_server_client, path, 0, None, max_depth)
+            # The walk makes one blocking HTTP call per directory, so it runs off the event loop.
+            all_files = await asyncio.to_thread(
+                _list_files_mcp, sandbox_server_client, path, 0, None, max_depth
+            )
         else:
             raise ValueError(f"Invalid mode or missing required clients: mode={mode}")
 
