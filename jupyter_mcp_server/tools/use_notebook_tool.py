@@ -816,11 +816,6 @@ class UseNotebookTool(BaseTool):
                         code_sandbox_id=config.code_sandbox_id,
                     )
                     info_list.append(f"[INFO] Connected to kernel '{kernel.id}'.")
-                elif config.start_new_code_sandbox:
-                    from jupyter_mcp_server.utils import create_code_sandbox
-
-                    kernel = create_code_sandbox(config, logger, path=notebook_path)
-                    info_list.append(f"[INFO] Connected to kernel '{kernel.id}'.")
                 else:
                     kernel = None
                     info_list.append(
@@ -903,31 +898,6 @@ class UseNotebookTool(BaseTool):
                         f"[INFO] Triggered 'use_sandbox' for the existing Jupyter session; "
                         f"notebook execution will use kernel '{session_kernel_id}'."
                     )
-                elif use_mode == "create":
-                    # Creating a notebook is already an explicit request for a
-                    # fresh local kernel; connect mode remains lazy.
-                    kernel = await self._start_kernel_local(kernel_manager, path=notebook_path)
-                    kernel_id = kernel["id"]
-                    info_list.append(f"[INFO] Connected to kernel '{kernel_id}'.")
-                    if session_manager is not None:
-                        try:
-                            session_dict = await session_manager.create_session(
-                                path=notebook_path,
-                                kernel_id=kernel_id,
-                                type="notebook",
-                                name=notebook_path,
-                            )
-                            logger.info(
-                                "Created Jupyter session '%s' for notebook '%s' with kernel '%s'",
-                                session_dict.get("id"),
-                                notebook_path,
-                                kernel_id,
-                            )
-                        except Exception as error:
-                            info_list.append(
-                                f"[WARNING] Kernel started, but its Jupyter session "
-                                f"could not be created: {error}"
-                            )
                 else:
                     kernel = None
                     info_list.append(

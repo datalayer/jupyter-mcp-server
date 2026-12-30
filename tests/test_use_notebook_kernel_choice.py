@@ -32,9 +32,15 @@ NB_PATH = "nb.ipynb"
 
 
 class FakeContents:
-    @staticmethod
-    def list_directory(path):
-        return [SimpleNamespace(name=NB_PATH, type="notebook")]
+    def __init__(self, names=(NB_PATH,)):
+        self._names = list(names)
+        self.created: list[str] = []
+
+    def list_directory(self, path):
+        return [SimpleNamespace(name=n, type="notebook") for n in self._names]
+
+    def create_notebook(self, path, content=None):
+        self.created.append(path)
 
     @staticmethod
     def get(path):
@@ -63,8 +69,8 @@ class FakeSessions:
 
 
 class FakeServerClient:
-    def __init__(self, *, kernels=(), sessions=()):
-        self.contents = FakeContents()
+    def __init__(self, *, kernels=(), sessions=(), names=(NB_PATH,)):
+        self.contents = FakeContents(names=names)
         self.kernels = FakeKernels(kernels)
         self.sessions = FakeSessions(sessions)
 
@@ -103,8 +109,10 @@ def isolated_state(monkeypatch):
     reset_config()
 
 
-async def _use(client, active_sandbox, *, kernel_id=None):
-    set_config(code_sandbox_url=SANDBOX_URL, start_new_code_sandbox=False)
+async def _use(
+    client, active_sandbox, *, kernel_id=None, start_new_code_sandbox=False, use_mode="connect"
+):
+    set_config(code_sandbox_url=SANDBOX_URL, start_new_code_sandbox=start_new_code_sandbox)
     extension_manager = FakeExtensionManager(active=active_sandbox)
     notebook_manager = NotebookManager()
     with patch(
@@ -117,7 +125,7 @@ async def _use(client, active_sandbox, *, kernel_id=None):
             notebook_manager=notebook_manager,
             notebook_name="demo",
             notebook_path=NB_PATH,
-            use_mode="connect",
+            use_mode=use_mode,
             code_sandbox_url=SANDBOX_URL,
             kernel_id=kernel_id,
         )
@@ -152,11 +160,33 @@ async def test_existing_session_triggers_use_sandbox_and_says_so():
 
 
 @pytest.mark.asyncio
-async def test_no_sandbox_and_no_session_does_not_create_a_kernel():
+@pytest.mark.parametrize("start_new_code_sandbox", [False, True])
+async def test_no_sandbox_and_no_session_does_not_create_a_kernel(start_new_code_sandbox):
+    """use_notebook stays lazy regardless of start_new_code_sandbox (#551)."""
     client = FakeServerClient()
-    reply, extension_manager, notebook_manager = await _use(client, None)
+    reply, extension_manager, notebook_manager = await _use(
+        client, None, start_new_code_sandbox=start_new_code_sandbox
+    )
 
     assert extension_manager.created_with == []
+    assert extension_manager.created_new == 0
+    assert notebook_manager.get_code_sandbox("demo") is None
+    assert client.sessions.created == []
+    assert "no kernel was created" in reply
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("start_new_code_sandbox", [False, True])
+async def test_create_mode_does_not_create_a_kernel_without_selection(start_new_code_sandbox):
+    """MCP_SERVER mode='create' also stays lazy regardless of start_new_code_sandbox (#551)."""
+    client = FakeServerClient(names=())
+    reply, extension_manager, notebook_manager = await _use(
+        client, None, start_new_code_sandbox=start_new_code_sandbox, use_mode="create"
+    )
+
+    assert client.contents.created == [NB_PATH]
+    assert extension_manager.created_with == []
+    assert extension_manager.created_new == 0
     assert notebook_manager.get_code_sandbox("demo") is None
     assert client.sessions.created == []
     assert "no kernel was created" in reply
