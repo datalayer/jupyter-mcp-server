@@ -17,6 +17,8 @@ from jupyter_mcp_server.auth import JupyterPasswordAuth
 from jupyter_mcp_server.config import reset_config, set_config, get_config
 from jupyter_mcp_server.server_context import ServerContext
 
+from .conftest import remove_notebook_file
+
 
 def _patch_session(mock_session_cls):
     """Wire mock_session_cls so `requests.Session()` returns a controllable mock.
@@ -1103,7 +1105,7 @@ class TestPasswordAuthE2E:
                     f"expected product {expected_product} not found in cell: {cell}"
                 )
         finally:
-            notebook_path.unlink(missing_ok=True)
+            remove_notebook_file(notebook_path)
 
     @pytest.mark.asyncio
     async def test_password_auth_notebook_operations(self, mcp_client_password, password_notebook):
@@ -1267,4 +1269,4 @@ class TestSessionExpiry:
                 assert expected_product in str(cell), (
                     f"Expected product {expected_product} not found in cell: {cell}"
                 )
-        notebook_path.unlink(missing_ok=True)
+        remove_notebook_file(notebook_path)

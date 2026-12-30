@@ -47,6 +47,26 @@ CONTENT_SERVERS = (
 )
 
 
+def remove_notebook_file(path: Path, timeout: float = 10.0) -> None:
+    """Remove a notebook a running Jupyter server may still hold open.
+
+    On Windows a file open in another process cannot be removed: the server
+    saving the notebook a last time makes ``unlink`` raise ``PermissionError``
+    (WinError 32). Retry until the server lets go; the pytest temp directory
+    takes care of a file still held after ``timeout``.
+    """
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            path.unlink(missing_ok=True)
+            return
+        except PermissionError:
+            if time.monotonic() >= deadline:
+                logging.warning("Could not remove %s: still in use", path)
+                return
+            time.sleep(0.2)
+
+
 def _find_free_port():
     """Return an OS-assigned ephemeral port."""
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
@@ -582,7 +602,7 @@ def password_notebook(jupyter_password_root_dir):
     notebook_path = jupyter_password_root_dir / notebook_name
     nbformat.write(nbformat.v4.new_notebook(), str(notebook_path))
     yield notebook_name
-    notebook_path.unlink(missing_ok=True)
+    remove_notebook_file(notebook_path)
 
 
 @pytest.fixture(scope="function")
