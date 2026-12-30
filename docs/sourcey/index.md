@@ -1,13 +1,13 @@
 ---
 title: "Overview"
-description: "MCP reference for Jupyter MCP Server: 23 tools and 1 prompt, generated from a live protocol snapshot of the server."
+description: "MCP reference for Jupyter MCP Server: 24 tools and 1 prompt, generated from a live protocol snapshot of the server."
 ---
 
 # Jupyter MCP Server — MCP reference
 
 [Jupyter MCP Server](https://github.com/datalayer/jupyter-mcp-server) is a [Model Context Protocol](https://modelcontextprotocol.io) server that lets AI agents operate Jupyter notebooks: managing notebooks and cells, executing code on live kernels, and provisioning code sandboxes.
 
-This reference documents the server's complete MCP surface — **23 tools** and **1 prompt** (protocol revision `2025-11-25`) — captured from a running server built from [this repository](https://github.com/datalayer/jupyter-mcp-server/tree/main). Each page shows the exact schema the server advertises plus a link to the decorator that registers it. The [MCP Reference tab](/mcp/reference/) renders the same snapshot as a single interactive page, and [Configuration](/mcp/configuration/) covers every runtime setting and both transports.
+This reference documents the server's complete MCP surface — **24 tools** and **1 prompt** (protocol revision `2025-11-25`) — captured from a running server built from [this repository](https://github.com/datalayer/jupyter-mcp-server/tree/main). Each page shows the exact schema the server advertises plus a link to the decorator that registers it. The [MCP Reference tab](/mcp/reference/) renders the same snapshot as a single interactive page, and [Configuration](/mcp/configuration/) covers every runtime setting and both transports.
 
 ## Connection & server
 
@@ -15,6 +15,7 @@ This reference documents the server's complete MCP surface — **23 tools** and 
 | --- | --- |
 | [`connect_to_jupyter`](/mcp/tools/connect-to-jupyter/) | Connect to a Jupyter server dynamically with URL and token. |
 | [`list_files`](/mcp/tools/list-files/) | List all files and directories recursively in the Jupyter server's file system. |
+| [`download_file`](/mcp/tools/download-file/) | Return the contents of a file on the Jupyter server, so the agent can read it directly. |
 | [`list_kernels`](/mcp/tools/list-kernels/) | List all available kernels in the Jupyter server. |
 
 ## Notebooks

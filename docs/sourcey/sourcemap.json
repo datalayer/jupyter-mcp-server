@@ -14,6 +14,11 @@
   "file": "jupyter_mcp_server/server.py",
   "how": "@mcp.tool"
  },
+ "download_file": {
+  "kind": "tool",
+  "file": "jupyter_mcp_server/server.py",
+  "how": "@mcp.tool"
+ },
  "edit_cell_source": {
   "kind": "tool",
   "file": "jupyter_mcp_server/server.py",

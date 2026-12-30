@@ -74,6 +74,7 @@ from jupyter_mcp_server.tools import (
     ClearCellOutputTool,
     ConnectJupyterTool,
     DeleteCellTool,
+    DownloadFileTool,
     EditCellSourceTool,
     # Cell Execution
     ExecuteCellTool,
@@ -98,6 +99,10 @@ from jupyter_mcp_server.tools import (
     UnuseNotebookTool,
     UseNotebookByNameTool,
     UseNotebookTool,
+)
+from jupyter_mcp_server.tools.download_file_tool import (
+    DEFAULT_MAX_DOWNLOAD_BYTES,
+    MAX_DOWNLOAD_BYTES,
 )
 from jupyter_mcp_server.tools.list_files_tool import MAX_GLOB_PATTERN_LENGTH
 from jupyter_mcp_server.utils import (
@@ -934,6 +939,45 @@ async def list_files(
             start_index=start_index,
             limit=limit,
             pattern=pattern if pattern else None,
+        )
+    )
+
+
+@mcp.tool(
+    annotations=ToolAnnotations(
+        title="Download File",
+        readOnlyHint=True,
+        idempotentHint=True,
+        openWorldHint=False,
+    ),
+)
+@structured("file.download")
+@with_hooks("download_file")
+async def download_file(
+    path: Annotated[
+        str, Field(description="Path of the file, relative to the Jupyter server root")
+    ],
+    max_bytes: Annotated[
+        int,
+        Field(
+            description="Largest file size to return, in bytes; larger files are refused",
+            ge=1,
+            le=MAX_DOWNLOAD_BYTES,
+        ),
+    ] = DEFAULT_MAX_DOWNLOAD_BYTES,
+) -> ToolAnswer:
+    """
+    Return the contents of a file on the Jupyter server, so the agent can read it directly.
+    Text files, notebooks included (as raw JSON), are returned as text; other files are
+    base64-encoded. Files larger than max_bytes are refused. Use list_files to find paths.
+    """
+    return await safe_notebook_operation(
+        lambda: DownloadFileTool().execute(
+            mode=server_context.mode,
+            sandbox_server_client=server_context.sandbox_server_client,
+            contents_manager=server_context.contents_manager,
+            path=path,
+            max_bytes=max_bytes,
         )
     )
 

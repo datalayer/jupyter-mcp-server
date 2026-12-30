@@ -70,6 +70,7 @@ _EXECUTE_IN_NOTEBOOK = Requirement(
 #: Requirements of the built-in tools.
 TOOL_REQUIREMENTS: dict[str, Requirement] = {
     "list_files": _READ_CONTENTS,
+    "download_file": _READ_CONTENTS,
     "list_notebooks": _READ_CONTENTS,
     "read_notebook": _READ_CONTENTS,
     "read_cell": _READ_CONTENTS,

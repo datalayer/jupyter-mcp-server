@@ -45,6 +45,7 @@ JUPYTER_TOOLS = [
     "execute_code",
     # Server Management Tools
     "list_files",
+    "download_file",
     "list_kernels",
     "launch_sandbox",
     "list_sandboxes",
