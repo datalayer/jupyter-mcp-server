@@ -146,7 +146,7 @@ class TaskRecord:
     status_message: str | None = None
     created_at: str = field(default_factory=_now_iso)
     last_updated_at: str = field(default_factory=_now_iso)
-    #: Milliseconds from creation, or `None` for unlimited.
+    #: Milliseconds from the end of the work, or `None` for unlimited.
     ttl: int | None = DEFAULT_TTL_MS
     #: What the call produced. `None` until it produced something.
     result: Any = None
@@ -159,6 +159,9 @@ class TaskRecord:
     #: Monotonic, for expiry. Not `created_at`: a clock that steps backwards
     #: would make a task un-expire, and NTP steps clocks backwards.
     started_monotonic: float = field(default_factory=time.monotonic)
+    #: When the work ended, on the same clock. The store sets it with the
+    #: first terminal status.
+    finished_monotonic: float | None = None
     #: How to stop the work itself, as opposed to stopping the wait for it.
     #: See `register_interrupt`.
     interrupt: Any = field(default=None, repr=False)
@@ -210,11 +213,18 @@ class TaskRecord:
         A task still running never expires — a retention that killed work in
         flight would be a timeout wearing retention's name, and the two are
         set by different people for different reasons.
+
+        Counted from the end of the work. Counted from its start, a task that
+        ran longer than its retention expired in the instant it finished, and
+        nobody could ever read what it produced.
         """
         if self.ttl is None or not self.is_terminal:
             return False
         moment = now if now is not None else time.monotonic()
-        return (moment - self.started_monotonic) * 1000 >= self.ttl
+        since = self.finished_monotonic
+        if since is None:
+            since = self.started_monotonic
+        return (moment - since) * 1000 >= self.ttl
 
 
 class TaskStore(Protocol):
@@ -303,6 +313,8 @@ class MemoryTaskStore:
                 return None
             for name, value in changes.items():
                 setattr(record, name, value)
+            if record.is_terminal and record.finished_monotonic is None:
+                record.finished_monotonic = time.monotonic()
             record.last_updated_at = _now_iso()
             return record
 
