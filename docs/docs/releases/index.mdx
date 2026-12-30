@@ -12,6 +12,31 @@ only. Upgrade with `pip install -U "jupyter-mcp-server>=2"`.
 
 :::
 
+## Jupyter MCP Server 2.3.12
+
+**New tool: `download_file` returns a file's contents.** An agent that found a
+file with `list_files` can now read it over MCP. Text files, notebooks
+included (as their raw JSON), come back as text; other files come back
+base64-encoded, after a header line with the path, the format and the size.
+A file larger than `max_bytes` (1 MB by default, 10 MB at most) is refused
+before its content is fetched. The tool is read-only and asks for the same
+permission as `list_files` (#439, #576).
+
+**A finished task is kept for its `ttl` from when the work ended.** The
+retention was counted from the creation of the task, so a task that ran
+longer than its `ttl` was gone the moment it finished: its result could not
+be read, and a retry under the same idempotency key ran the work a second
+time (#574).
+
+**`AFTER_TOOL_CALL` is fired for a cancelled tool call.** A call cancelled by
+the client, or stopped by `tasks/cancel`, fired `BEFORE_TOOL_CALL` and then
+nothing: an audit sink had no record of it and its OpenTelemetry span never
+ended. The event now carries the cancellation as its `error`, and a sink that
+awaits its write is given the time to finish it (#575).
+
+Thanks to [@zain-mirza-1060](https://github.com/zain-mirza-1060) for #576 and
+to [@ENEFB](https://github.com/ENEFB) for #574 and #575.
+
 ## Jupyter MCP Server 2.3.11
 
 **`execute_cell` writes the outputs to the cell that ran, not to its old
