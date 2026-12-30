@@ -12,6 +12,19 @@ only. Upgrade with `pip install -U "jupyter-mcp-server>=2"`.
 
 :::
 
+## Jupyter MCP Server 2.3.11
+
+**`execute_cell` writes the outputs to the cell that ran, not to its old
+index.** In `JUPYTER_SERVER` mode, for a notebook that is not open, other tool
+calls are served while a cell runs: a cell inserted, deleted or moved above it
+no longer receives its outputs and execution count. The cell is found by its
+id; if it is gone, the outputs are not written (a warning is logged) and the
+tool still returns them. In a notebook without cell ids (older than nbformat
+4.5), the outputs are written only if the cell at that index still has the
+source that ran (#566).
+
+Thanks to [@ENEFB](https://github.com/ENEFB) for #566.
+
 ## Jupyter MCP Server 2.3.10
 
 **A notebook that cannot be serialized or encoded is left as it was, not
