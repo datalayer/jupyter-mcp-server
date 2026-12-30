@@ -4,10 +4,13 @@
 
 """Pre/post hook system for MCP tool calls and kernel executions."""
 
+import asyncio
 import logging
 from enum import Enum
 from functools import wraps
 from typing import ClassVar, Protocol, runtime_checkable
+
+import anyio
 
 logger = logging.getLogger(__name__)
 
@@ -89,15 +92,20 @@ def with_hooks(tool_name: str):
             )
             try:
                 result = await fn(**kwargs)
-                await hooks.fire(
-                    HookEvent.AFTER_TOOL_CALL,
-                    tool_name=tool_name,
-                    arguments=kwargs,
-                    result=result,
-                    error=None,
-                    context=ctx,
-                )
-                return result
+            except asyncio.CancelledError as e:
+                # Not an Exception, so the handler below never sees it. Shielded:
+                # a request cancelled by the client is an anyio scope, which would
+                # cancel a handler's own awaits before it had recorded the call.
+                with anyio.CancelScope(shield=True):
+                    await hooks.fire(
+                        HookEvent.AFTER_TOOL_CALL,
+                        tool_name=tool_name,
+                        arguments=kwargs,
+                        result=None,
+                        error=e,
+                        context=ctx,
+                    )
+                raise
             except Exception as e:
                 await hooks.fire(
                     HookEvent.AFTER_TOOL_CALL,
@@ -108,6 +116,15 @@ def with_hooks(tool_name: str):
                     context=ctx,
                 )
                 raise
+            await hooks.fire(
+                HookEvent.AFTER_TOOL_CALL,
+                tool_name=tool_name,
+                arguments=kwargs,
+                result=result,
+                error=None,
+                context=ctx,
+            )
+            return result
 
         return wrapper
 

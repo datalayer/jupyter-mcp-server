@@ -4,6 +4,9 @@
 
 """Tests for the hook system."""
 
+import asyncio
+
+import anyio
 import pytest
 
 from jupyter_mcp_server.hooks import HookEvent, HookRegistry, with_hooks
@@ -192,3 +195,96 @@ class TestWithHooksDecorator:
         assert handler.events[1][0] == HookEvent.AFTER_TOOL_CALL
         assert handler.events[1][1]["result"] is None
         assert isinstance(handler.events[1][1]["error"], ValueError)
+
+    @pytest.mark.asyncio
+    async def test_after_fired_on_cancellation(self):
+        """`tasks/cancel` cancels the asyncio task the tool runs in."""
+        registry = HookRegistry.get_instance()
+        handler = MockHandler()
+        registry.register(handler)
+        started = asyncio.Event()
+
+        @with_hooks("slow_tool")
+        async def slow_tool():
+            started.set()
+            await asyncio.Event().wait()
+
+        task = asyncio.create_task(slow_tool())
+        await started.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+        assert [event for event, _ in handler.events] == [
+            HookEvent.BEFORE_TOOL_CALL,
+            HookEvent.AFTER_TOOL_CALL,
+        ]
+        assert handler.events[1][1]["result"] is None
+        assert isinstance(handler.events[1][1]["error"], asyncio.CancelledError)
+
+    @pytest.mark.asyncio
+    async def test_a_handler_that_awaits_finishes_when_the_request_is_cancelled(self):
+        """The SDK cancels a request through an anyio scope, which cancels every
+        await made inside it, a handler writing its record included."""
+        written = []
+
+        class AwaitingHandler:
+            propagate_errors = False
+
+            async def on_event(self, event, **kwargs):
+                await asyncio.sleep(0.01)
+                written.append(event)
+
+        HookRegistry.get_instance().register(AwaitingHandler())
+        started = asyncio.Event()
+
+        @with_hooks("slow_tool")
+        async def slow_tool():
+            started.set()
+            await asyncio.Event().wait()
+
+        with anyio.CancelScope() as request:
+
+            async def client_cancels():
+                await started.wait()
+                request.cancel()
+
+            canceller = asyncio.create_task(client_cancels())
+            await slow_tool()
+        await canceller
+
+        assert request.cancelled_caught
+        assert written == [HookEvent.BEFORE_TOOL_CALL, HookEvent.AFTER_TOOL_CALL]
+
+    @pytest.mark.asyncio
+    async def test_after_fired_once_when_cancelled_while_recording_a_result(self):
+        """The tool finished: its AFTER is under way, and a second one would
+        report the same call twice."""
+        events = []
+        recording = asyncio.Event()
+
+        class SlowAfter:
+            propagate_errors = False
+
+            async def on_event(self, event, **kwargs):
+                events.append((event, kwargs.get("error")))
+                if event == HookEvent.AFTER_TOOL_CALL:
+                    recording.set()
+                    await asyncio.Event().wait()
+
+        HookRegistry.get_instance().register(SlowAfter())
+
+        @with_hooks("quick_tool")
+        async def quick_tool():
+            return "ok"
+
+        task = asyncio.create_task(quick_tool())
+        await recording.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, timeout=5)
+
+        assert events == [
+            (HookEvent.BEFORE_TOOL_CALL, None),
+            (HookEvent.AFTER_TOOL_CALL, None),
+        ]
