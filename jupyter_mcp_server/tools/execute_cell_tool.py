@@ -50,6 +50,23 @@ def _resolve_target_notebook_context(notebook_manager, notebook_name: str | None
     return resolve_notebook_path(notebook_manager, notebook_name)
 
 
+def _index_of_executed_cell(cells: list, cell_index: int, executed_cell) -> int | None:
+    """Where the cell that ran at *cell_index* is now, None when it is gone.
+
+    By its id. A notebook older than nbformat 4.5 has no ids, and one that lacks
+    them gets new ones on each read: there, the cell is the one still at
+    *cell_index* with the source that ran.
+    """
+    cell_id = executed_cell.get("id")
+    if cell_id:
+        for index, cell in enumerate(cells):
+            if cell.get("id") == cell_id:
+                return index
+    if cell_index < len(cells) and cells[cell_index].source == executed_cell.source:
+        return cell_index
+    return None
+
+
 class ExecuteCellTool(BaseTool):
     """Execute a cell with configurable timeout and optional streaming progress updates"""
 
@@ -108,6 +125,7 @@ class ExecuteCellTool(BaseTool):
         outputs: list[str | ImageContent],
         raw_outputs: list[dict] | None = None,
         kernel_execution_count: int | None = None,
+        executed_cell=None,
     ):
         """Write execution outputs back to a notebook cell.
 
@@ -121,9 +139,23 @@ class ExecuteCellTool(BaseTool):
         scanning the notebook's other cells, which diverges from the kernel's
         own counter whenever the two disagree (most commonly after a kernel
         restart mid-session).
+
+        When executed_cell is given (the cell as it was read before it ran), the
+        outputs go to that cell even if it has another index by now, and nowhere
+        if it is gone.
         """
 
         notebook = read_notebook_file(notebook_path)
+
+        if executed_cell is not None:
+            current_index = _index_of_executed_cell(notebook.cells, cell_index, executed_cell)
+            if current_index is None:
+                logger.warning(
+                    f"The cell executed at index {cell_index} is no longer in {notebook_path}, "
+                    "its outputs are not written"
+                )
+                return
+            cell_index = current_index
 
         # Handle negative indices (e.g., -1 for last cell)
         num_cells = len(notebook.cells)
@@ -445,6 +477,7 @@ class ExecuteCellTool(BaseTool):
                     outputs,
                     raw_outputs=raw_outputs,
                     kernel_execution_count=execution_count_out[0] if execution_count_out else None,
+                    executed_cell=cell,
                 )
 
                 return outputs
