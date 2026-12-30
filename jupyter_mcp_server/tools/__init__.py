@@ -12,6 +12,7 @@ from jupyter_mcp_server.tools._base import BaseTool, ServerMode
 from jupyter_mcp_server.tools.clear_cell_output_tool import ClearCellOutputTool
 from jupyter_mcp_server.tools.connect_jupyter_tool import ConnectJupyterTool
 from jupyter_mcp_server.tools.delete_cell_tool import DeleteCellTool
+from jupyter_mcp_server.tools.download_file_tool import DownloadFileTool
 from jupyter_mcp_server.tools.edit_cell_source_tool import EditCellSourceTool
 
 # Import tool implementations - Cell Execution
@@ -46,6 +47,7 @@ __all__ = [
     "ClearCellOutputTool",
     "ConnectJupyterTool",
     "DeleteCellTool",
+    "DownloadFileTool",
     "EditCellSourceTool",
     # Cell Execution
     "ExecuteCellTool",

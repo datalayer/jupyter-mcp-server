@@ -270,6 +270,54 @@
     },
     {
       "annotations": {
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "Download File"
+      },
+      "description": "\nReturn the contents of a file on the Jupyter server, so the agent can read it directly.\nText files, notebooks included (as raw JSON), are returned as text; other files are\nbase64-encoded. Files larger than max_bytes are refused. Use list_files to find paths.\n",
+      "inputSchema": {
+        "properties": {
+          "path": {
+            "description": "Path of the file, relative to the Jupyter server root",
+            "type": "string"
+          },
+          "max_bytes": {
+            "default": 1000000,
+            "description": "Largest file size to return, in bytes; larger files are refused",
+            "maximum": 10000000,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      },
+      "name": "download_file",
+      "outputSchema": {
+        "properties": {
+          "kind": {
+            "description": "What this result is — 'cell.read', 'notebooks.list' and so on. Lets a client tell one answer from another without matching prose.",
+            "type": "string"
+          },
+          "result": {
+            "default": null,
+            "description": "The answer itself: a message, the rows of a listing, or the outputs of an execution in order."
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "type": "object",
+        "additionalProperties": true,
+        "description": "What every tool of this server answers with.\n\nDeclared so the shape is *advertised* rather than merely produced. A tool\nthat returns structure without saying what it will return leaves a client\nnothing to validate against and the generated reference nothing to show —\nthe call works and the contract is invisible, which is the worst of both.\n\nExtra fields are allowed on purpose. A tool that already answers with a\nmapping keeps its own keys (see :func:`_default_shape`), and those are the\ninteresting part of its answer; forbidding them would mean either\nflattening every tool into one shape or declaring nothing at all.",
+        "title": "ToolAnswer"
+      }
+    },
+    {
+      "annotations": {
         "destructiveHint": true,
         "idempotentHint": false,
         "openWorldHint": false,
