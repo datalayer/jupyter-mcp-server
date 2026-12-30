@@ -11,7 +11,7 @@ The hook system fires the following events:
 | Event | When Fired | Key Data |
 |-------|-----------|----------|
 | `BEFORE_TOOL_CALL` | Before any MCP tool executes | `tool_name`, `arguments` |
-| `AFTER_TOOL_CALL` | After any MCP tool completes | `tool_name`, `arguments`, `result`, `error` |
+| `AFTER_TOOL_CALL` | After any MCP tool completes, fails or is cancelled | `tool_name`, `arguments`, `result`, `error` |
 | `BEFORE_EXECUTE` | Before code execution in a kernel | `kernel_id`, `code` |
 | `AFTER_EXECUTE` | After code execution completes | `kernel_id`, `outputs`, `error` |
 | `KERNEL_LIFECYCLE` | On kernel start, restart, or shutdown | `event_type`, `kernel_id`, `kernel_name` |
