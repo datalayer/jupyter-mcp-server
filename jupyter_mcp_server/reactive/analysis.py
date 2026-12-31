@@ -433,7 +433,8 @@ def _without_ipython_syntax(source: str, careful: bool = False) -> str:
 
     ``%magic`` and ``!command`` lines become ``pass``, ``x = !command``
     becomes ``x = None`` and ``thing?`` becomes ``pass``, each on its own
-    line so that the line numbers of an error stay true.
+    line so that the line numbers of an error stay true. The lines a trailing
+    backslash adds to a magic or a command are part of it: they become empty.
 
     Args:
         careful: Leave a ``%`` or ``!`` line that continues a Python
@@ -442,7 +443,12 @@ def _without_ipython_syntax(source: str, careful: bool = False) -> str:
             this is the second try, for the cells the plain one cannot read.
     """
     lines = []
+    continued = False
     for line in source.split("\n"):
+        if continued:
+            continued = line.endswith("\\")
+            lines.append("")
+            continue
         stripped = line.lstrip()
         indent = line[: len(line) - len(stripped)]
         if stripped.startswith(("%", "!")):
@@ -451,10 +457,12 @@ def _without_ipython_syntax(source: str, careful: bool = False) -> str:
                 lines.append(line)
                 continue
             lines.append(f"{indent}pass")
+            continued = line.endswith("\\")
             continue
         assigned = _ASSIGNED_MAGIC.match(line)
         if assigned:
             lines.append(f"{assigned.group(1)}None")
+            continued = line.endswith("\\")
             continue
         helped = _HELP.match(line)
         if helped:
