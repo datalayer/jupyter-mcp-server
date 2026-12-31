@@ -64,8 +64,11 @@ def registered_tools(monkeypatch):
     stub.get_tools = fetch
     monkeypatch.setitem(sys.modules, "jupyter_mcp_tools", stub)
     monkeypatch.setattr(tool_cache, "_global_tool_cache", None, raising=False)
-    monkeypatch.setattr(server_context.__class__, "_mode", ServerMode.JUPYTER_SERVER)
-    monkeypatch.setattr(server_context.__class__, "_initialized", True)
+    # On the context itself, not on its class: a test that ran before in this
+    # process may have initialized the context, and what it left on the
+    # instance would hide a value set on the class.
+    monkeypatch.setattr(server_context, "_mode", ServerMode.JUPYTER_SERVER)
+    monkeypatch.setattr(server_context, "_initialized", True)
     # No `serverapp` is injected onto server_context here. The real extension context is
     # left to report the serverapp it actually holds (none, outside a running server),
     # which selects the documented fallback to the configured sandbox URL.

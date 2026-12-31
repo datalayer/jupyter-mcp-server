@@ -23,12 +23,12 @@ install:
 dev:
 	pip install ".[test,lint,typing]"
 
-# The tests run in parallel, one worker a CPU, and the tests of one file stay
+# The tests run in parallel, one worker a logical CPU, and the tests of one file stay
 # on one worker: a worker starts the Jupyter servers its files need, each on
 # its own port with its own copy of the notebooks, so no worker shares a
 # server, a port or a file with another. `make test PYTEST_PARALLEL=` runs
 # them in one process, with the live log.
-PYTEST_PARALLEL ?= -n auto --dist loadfile
+PYTEST_PARALLEL ?= -n logical --dist loadfile
 # The slowest tests are listed at the end of each run.
 PYTEST_DURATIONS ?= --durations=40
 

@@ -88,9 +88,15 @@ def clean_config():
     reset_config()
 
 
-def test_the_factory_forwards_the_notebook_path(recorded_sandbox_kwargs):
+def test_the_factory_forwards_the_notebook_path(monkeypatch, recorded_sandbox_kwargs):
     from jupyter_mcp_server import utils
 
+    # A context that holds no connection: the real one asks SANDBOX_URL for a
+    # cookie and a session, and waits for a host that does not exist.
+    monkeypatch.setattr(
+        "jupyter_mcp_server.server_context.ServerContext.get_instance",
+        staticmethod(lambda: SimpleNamespace(code_sandbox_auth_headers={})),
+    )
     config = set_config(code_sandbox_url=SANDBOX_URL)
     utils.create_code_sandbox(config, logging.getLogger("test"), path=NB_PATH)
 

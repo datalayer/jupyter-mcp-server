@@ -14,6 +14,7 @@ This module provides:
 - JUPYTER_TOKEN: Authentication token for Jupyter API
 """
 
+import asyncio
 import contextlib
 import logging
 import os
@@ -390,25 +391,67 @@ def _get_test_params():
     return params
 
 
-def _yield_mcp_url(request, extension_fixture, name_suffix="", otel_file=""):
+def _call_extension_tool(url: str, tool_name: str, arguments: dict) -> str:
+    """Call a tool of the Jupyter extension over its REST route; the text it answers."""
+    response = requests.post(
+        f"{url}/mcp/tools/call",
+        json={"tool_name": tool_name, "arguments": arguments},
+        headers={"Authorization": f"token {JUPYTER_TOKEN}"},
+        timeout=30,
+    )
+    response.raise_for_status()
+    content = response.json().get("result", {}).get("content", [])
+    return "\n".join(block.get("text", "") for block in content)
+
+
+def _forget_used_notebooks(url: str) -> None:
+    """Leave the Jupyter extension with no notebook in use, as a server just started.
+
+    One extension server serves every test of a worker, and it remembers the
+    notebooks a test used: a test that used a notebook and removed its file
+    left the next one working on a file that is gone. The standalone MCP
+    server is started for each test; this gives a test of the extension the
+    same start.
+    """
+    listing = _call_extension_tool(url, "list_notebooks", {})
+    rows = [line.split("\t") for line in listing.splitlines() if "\t" in line]
+    for row in rows[1:]:  # the first row names the columns
+        _call_extension_tool(url, "unuse_notebook", {"notebook_name": row[0]})
+
+
+def _forget_used_notebooks_of_the_standalone_server(url: str) -> None:
+    """Leave the shared standalone MCP server with the notebooks it started with."""
+
+    async def forget():
+        from .test_common import MCPClient
+
+        async with MCPClient(url, token=JUPYTER_TOKEN) as client:
+            listing = str(await client.list_notebooks())
+            rows = [line.split("\t") for line in listing.splitlines() if "\t" in line]
+            for row in rows[1:]:  # the first row names the columns
+                await client.unuse_notebook(row[0])
+
+    asyncio.run(forget())
+
+
+def _yield_mcp_url(request, extension_fixture, standalone_fixture):
     """Shared generator for the parametrized ``mcp_server_url*`` fixtures.
 
-    * ``"mcp_server"``      – spins up a standalone MCP server subprocess.
+    * ``"mcp_server"``      – yields the URL from *standalone_fixture*.
     * ``"jupyter_extension"`` – yields the URL from *extension_fixture*.
+
+    Both servers are started once for a worker and serve every test of it:
+    starting a standalone server takes two seconds, and a test that only
+    edits cells does not need its own. A test starts with no notebook in use.
     """
     if request.param == "mcp_server":
-        jupyter_server = request.getfixturevalue("jupyter_server")
-        host = "localhost"
-        port = _find_free_port()
-        yield from _start_server(
-            name=f"Jupyter MCP{name_suffix}",
-            host=host,
-            port=port,
-            command=_mcp_server_command(jupyter_server, port, otel_file=otel_file),
-            readiness_endpoint="/api/healthz",
-        )
+        url = request.getfixturevalue(standalone_fixture)
+        _forget_used_notebooks_of_the_standalone_server(url)
+        yield url
     else:  # jupyter_extension
-        yield request.getfixturevalue(extension_fixture)
+        url = request.getfixturevalue(extension_fixture)
+        _forget_used_notebooks(url)
+        yield url
 
 
 ###############################################################################
@@ -497,6 +540,19 @@ def jupyter_mcp_server(request, jupyter_server):
     )
 
 
+@pytest.fixture(scope="session")
+def shared_jupyter_mcp_server(jupyter_server):
+    """The standalone MCP server the tests of both modes share in a worker."""
+    port = _find_free_port()
+    yield from _start_server(
+        name="Jupyter MCP (shared)",
+        host="localhost",
+        port=port,
+        command=_mcp_server_command(jupyter_server, port),
+        readiness_endpoint="/api/healthz",
+    )
+
+
 @pytest.fixture(scope="function", params=_get_test_params())
 def mcp_server_url(request):
     """Parametrized fixture that provides both MCP_SERVER and JUPYTER_SERVER mode URLs
@@ -515,7 +571,7 @@ def mcp_server_url(request):
     Returns:
         str: URL of the MCP endpoint for the selected mode
     """
-    yield from _yield_mcp_url(request, "jupyter_server_with_extension")
+    yield from _yield_mcp_url(request, "jupyter_server_with_extension", "shared_jupyter_mcp_server")
 
 
 ###############################################################################
@@ -592,14 +648,24 @@ def jupyter_server_with_extension_otel(otel_spans_file, tmp_path_factory, conten
     )
 
 
+@pytest.fixture(scope="session")
+def shared_jupyter_mcp_server_otel(jupyter_server, otel_spans_file):
+    """The standalone MCP server with OTel the tests of both modes share in a worker."""
+    port = _find_free_port()
+    yield from _start_server(
+        name="Jupyter MCP (shared, OTel)",
+        host="localhost",
+        port=port,
+        command=_mcp_server_command(jupyter_server, port, otel_file=otel_spans_file),
+        readiness_endpoint="/api/healthz",
+    )
+
+
 @pytest.fixture(scope="function", params=_get_test_params())
 def mcp_server_url_otel(request, otel_spans_file):
     """Parametrized MCP URL – both modes, with OTel enabled."""
     yield from _yield_mcp_url(
-        request,
-        "jupyter_server_with_extension_otel",
-        name_suffix=" (OTel)",
-        otel_file=otel_spans_file,
+        request, "jupyter_server_with_extension_otel", "shared_jupyter_mcp_server_otel"
     )
 
 
@@ -763,6 +829,31 @@ def jupyter_server_short_cookie(jupyter_short_cookie_root_dir, tmp_path_factory)
         ],
         readiness_endpoint="/login",
         extra_env={"JUPYTER_CONFIG_DIR": str(config_dir)},
+    )
+
+
+@pytest.fixture(autouse=True)
+def _no_cookie_fetch_without_a_server(request, monkeypatch):
+    """A test with no server does not wait for one to refuse a connection.
+
+    A server context in standalone mode asks its Jupyter server for the
+    anonymous ``_xsrf`` cookie when it is first used. A test that starts no
+    server has nothing at that address: the fetch fails, and the context goes
+    on without the cookie. On Windows a refused connection to ``localhost``
+    takes about four seconds, which each such test paid. Here the context
+    gets at once what the failed fetch gives it: an auth that holds no cookie.
+
+    Left alone: a test that asks for a server fixture, and the tests of
+    authentication, which are about this fetch.
+    """
+    module = request.module.__name__.rsplit(".", 1)[-1]
+    if module == "test_auth" or any("server" in name for name in request.fixturenames):
+        return
+    from jupyter_mcp_server.auth import JupyterAnonymousAuth
+    from jupyter_mcp_server.server_context import ServerContext
+
+    monkeypatch.setattr(
+        ServerContext, "_try_anonymous_auth", staticmethod(JupyterAnonymousAuth)
     )
 
 

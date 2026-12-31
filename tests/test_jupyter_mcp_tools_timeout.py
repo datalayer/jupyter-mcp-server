@@ -100,8 +100,11 @@ class TestConfigurableTimeout:
         from jupyter_mcp_server.tools import ServerMode
 
         monkeypatch.setattr(tool_cache, "_global_tool_cache", None, raising=False)
-        monkeypatch.setattr(server_context.__class__, "_mode", ServerMode.JUPYTER_SERVER)
-        monkeypatch.setattr(server_context.__class__, "_initialized", True)
+        # On the context itself, not on its class: a test that ran before in this
+        # process may have initialized the context, and what it left on the
+        # instance would hide a value set on the class.
+        monkeypatch.setattr(server_context, "_mode", ServerMode.JUPYTER_SERVER)
+        monkeypatch.setattr(server_context, "_initialized", True)
         config = set_config(
             jupyterlab=True, code_sandbox_url=BASE_URL, jupyter_mcp_tools_timeout=7
         )
