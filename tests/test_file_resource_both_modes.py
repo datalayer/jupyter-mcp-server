@@ -28,7 +28,7 @@ PNG = b"\x89PNG\r\n\x1a\n" + bytes(range(256)) * 4
 def _write(content_dir) -> None:
     (content_dir / "file_resource").mkdir(exist_ok=True)
     (content_dir / "file_resource" / "fig.png").write_bytes(PNG)
-    (content_dir / "file_resource" / "note.txt").write_text("hello\n")
+    (content_dir / "file_resource" / "note.txt").write_bytes(b"hello\n")
 
 
 @pytest.mark.asyncio
