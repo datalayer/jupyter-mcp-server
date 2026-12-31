@@ -587,6 +587,12 @@ def _statuses(graph):
     return {cell["cell_index"]: cell["status"] for cell in graph["cells"]}
 
 
+def _printed(entry: dict) -> str:
+    """What a run printed. A kernel sends `print(y)` as one stream message or
+    as two (the value, then the newline), whichever way its flush falls."""
+    return "".join(entry["outputs"])
+
+
 @pytest.mark.asyncio
 @timeout_wrapper(240)
 async def test_reactive_cells_over_mcp(mcp_server_url, content_dir):
@@ -627,7 +633,7 @@ async def test_reactive_cells_over_mcp(mcp_server_url, content_dir):
                 client, "reactive_run_stale", include_not_run=True, notebook_name=name
             )
             assert [entry["cell_index"] for entry in everything["ran"]] == [1, 2, 3, 4]
-            assert everything["ran"][2]["outputs"] == ["2\n"]
+            assert _printed(everything["ran"][2]) == "2\n"
             assert everything["stale"] == []
             graph = await _call(client, "reactive_graph", notebook_name=name)
             assert set(_statuses(graph).values()) == {FRESH}
@@ -657,7 +663,7 @@ async def test_reactive_cells_over_mcp(mcp_server_url, content_dir):
             # Only what is stale runs again.
             caught_up = await _call(client, "reactive_run_stale", notebook_name=name)
             assert [entry["cell_index"] for entry in caught_up["ran"]] == [2, 3]
-            assert caught_up["ran"][1]["outputs"] == ["6\n"]
+            assert _printed(caught_up["ran"][1]) == "6\n"
 
             # Change a cell and run it: what reads from it runs after it.
             run = await _call(
@@ -666,7 +672,7 @@ async def test_reactive_cells_over_mcp(mcp_server_url, content_dir):
             assert run["kind"] == "reactive.run" and run["status"] == "ok"
             assert run["cell_id"] == ids[1] and run["defs"] == ["x"]
             assert [entry["cell_index"] for entry in run["reactions"]] == [2, 3]
-            assert run["reactions"][1]["outputs"] == ["11\n"]
+            assert _printed(run["reactions"][1]) == "11\n"
             assert run["stale"] == []
             assert run["message"] == "Cell 1 ran, then cells 2, 3 ran again after it."
             assert "x = 10" in str(await client.read_cell(1))
@@ -705,7 +711,7 @@ async def test_reactive_cells_over_mcp(mcp_server_url, content_dir):
             added = await _call(
                 client, "reactive_run_code", code="w = y * 2\nprint(w)", notebook_name=name
             )
-            assert added["cell_index"] == 5 and added["outputs"] == ["22\n"]
+            assert added["cell_index"] == 5 and _printed(added) == "22\n"
             assert added["refs"] == ["y"] and added["cell_id"]
 
             # A cell that fails stops the run; what did not run is stale.
@@ -722,7 +728,7 @@ async def test_reactive_cells_over_mcp(mcp_server_url, content_dir):
                 client, "reactive_run_cell", cell_index=1, cell_source="x = 2", notebook_name=name
             )
             assert [entry["cell_index"] for entry in fixed["reactions"]] == [2, 3, 5]
-            assert fixed["reactions"][2]["outputs"] == ["6\n"] and fixed["stale"] == []
+            assert _printed(fixed["reactions"][2]) == "6\n" and fixed["stale"] == []
 
             # A cell that stops defining its name leaves its readers stale,
             # though no cell is their parent any more.
