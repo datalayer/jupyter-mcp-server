@@ -42,10 +42,13 @@ class CodeSandboxManager:
         run_url: str | None = None,
         python_version: str | None = None,
         snapshot_name: str | None = None,
+        max_lifetime: float | None = None,
     ) -> dict[str, Any]:
         """Launch and register a new code sandbox."""
         if sandbox_name in self._sandboxes:
             raise ValueError(f"Sandbox '{sandbox_name}' already exists.")
+        if max_lifetime is not None and max_lifetime <= 0:
+            raise ValueError(f"max_lifetime is {max_lifetime}: a number of seconds above 0.")
 
         # Read the way `code_sandboxes` reads it, so that a caller naming a
         # variant with an underscore or in capitals lands on the same branch
@@ -152,6 +155,12 @@ class CodeSandboxManager:
             )
 
         sandbox = CodeSandboxClient.create(**create_kwargs)
+        if max_lifetime is not None:
+            # How long the provider keeps the sandbox, in seconds. Set on the
+            # configuration the sandbox starts from: a provider reads it at
+            # its start (on Datalayer it is the time reserved), and one the
+            # caller did not give is the library's default.
+            sandbox.config.max_lifetime = float(max_lifetime)
         sandbox.start()
 
         self._sandboxes[sandbox_name] = sandbox

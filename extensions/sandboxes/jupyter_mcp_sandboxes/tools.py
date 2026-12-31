@@ -35,6 +35,7 @@ class LaunchSandboxTool(BaseTool):
         token: str | None = None,
         python_version: str | None = None,
         snapshot_name: str | None = None,
+        max_lifetime: float | None = None,
         **kwargs,
     ) -> dict[str, Any]:
         if code_sandbox_manager is None:
@@ -56,6 +57,7 @@ class LaunchSandboxTool(BaseTool):
             token=token,
             python_version=python_version,
             snapshot_name=snapshot_name,
+            max_lifetime=max_lifetime,
         )
 
         return {

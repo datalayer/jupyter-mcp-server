@@ -54,6 +54,7 @@ sandbox-backed execution.
 from __future__ import annotations
 
 import logging
+import math
 import os
 import typing
 from collections.abc import Iterator, Sequence
@@ -88,6 +89,34 @@ EXTENSION_ENTRY_POINT_GROUP = ENTRY_POINT_GROUP
 #: should normally do: an extension written for another host is on the same
 #: group, and only loads here by being named.
 EXTENSIONS_ENV = "JUPYTER_MCP_EXTENSIONS"
+
+#: Seconds a call of a tool that may be a task is given to end and answer its
+#: plain result, to a client that declared the Tasks extension; still running
+#: then, it answers a task. ``0``: every such call answers a task at once.
+#: Unset: the extension's own bound (5 seconds).
+TASK_INLINE_SECONDS_ENV = "JUPYTER_MCP_TASK_INLINE_SECONDS"
+
+
+def task_settings() -> tasks.TaskSettings:
+    """The settings of the Tasks extension this server loads: the
+    extension's own, with the inline bound the environment names
+    (:data:`TASK_INLINE_SECONDS_ENV`). Read when a host is made.
+
+    :raises ValueError: when the variable is not a number of seconds, 0 or
+        more.
+    """
+    asked = (os.environ.get(TASK_INLINE_SECONDS_ENV) or "").strip()
+    if not asked:
+        return tasks.TaskSettings()
+    try:
+        seconds = float(asked)
+    except ValueError:
+        seconds = math.nan
+    if not math.isfinite(seconds) or seconds < 0:
+        raise ValueError(
+            f"{TASK_INLINE_SECONDS_ENV} is {asked!r}: a number of seconds, 0 or more"
+        )
+    return tasks.TaskSettings(inline_seconds=seconds)
 
 
 class JupyterMCPExtension(McpExtension):
@@ -294,8 +323,9 @@ class ExtensionManager:
         # the long tools are declared with `task=`, and a host that does not
         # load the extension refuses to build a server with such a tool.
         # Adding it twice adds it once, so a host that came with it keeps its
-        # own settings.
-        host.add(tasks.extension())
+        # own settings. A short call answers inline, within the bound the
+        # environment names (`task_settings`).
+        host.add(tasks.extension(task_settings()))
         # And each of its tasks held to the delegated scopes of its tool.
         host.add(TaskScopes())
         self._tasks: tasks.TasksProtocol | None = None

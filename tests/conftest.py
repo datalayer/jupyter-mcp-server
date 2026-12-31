@@ -18,6 +18,13 @@ import asyncio
 import contextlib
 import logging
 import os
+
+# Before any server is made, in this process and in the ones it starts: the
+# tests of the task machinery call tools that end at once and follow the task
+# they answer, so every call of a tool that may be a task answers one. The
+# bound a server has when nothing is set is tested by name
+# (tests/test_tasks_answer_inline.py).
+os.environ["JUPYTER_MCP_TASK_INLINE_SECONDS"] = "0"
 import shutil
 import socket
 import subprocess
