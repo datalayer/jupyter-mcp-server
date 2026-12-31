@@ -29,6 +29,26 @@ of its tools may be tasks; the protocol is the extension's.
 gets the plain call, exactly as before. A client that does not know what a
 task is never receives one: it would read the task as the tool's output.
 
+## A short call answers at once
+
+At revision 2026-07-28 the server decides call by call, and it decides by how
+long the call takes. A call that ends within **5 seconds** answers the plain
+result, as it does for any client: no task is created, nothing is to be
+polled. Running `x = 1` is an ordinary tool call.
+
+A call still running after 5 seconds answers a task. The work is the call
+already running: the cell is not run a second time, and what it printed so
+far is the task's.
+
+`JUPYTER_MCP_TASK_INLINE_SECONDS` sets the bound for a server, in seconds.
+`0` makes every call of a task tool answer a task at once; a value that is
+not a number of seconds, 0 or more, stops the server at start-up.
+
+A call carrying an [idempotency key](#a-retry-is-one-task) answers a task at
+once, whatever the bound: the task is what a retry is answered with.
+Specification 2025-11-25 has no such bound: a client that sends a `task`
+object asked for a task, and gets one.
+
 ## Two ways to ask
 
 The extension has two shapes, and a client gets the one it asked in.
@@ -36,7 +56,8 @@ The extension has two shapes, and a client gets the one it asked in.
 ### The extension (protocol revision 2026-07-28)
 
 The client declares the extension, on every request, and the **server**
-decides: a call of a task tool answers a task.
+decides: a call of a task tool that
+[runs longer than a moment](#a-short-call-answers-at-once) answers a task.
 
 ```json
 {

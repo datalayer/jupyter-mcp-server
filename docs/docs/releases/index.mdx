@@ -14,6 +14,15 @@ only. Upgrade with `pip install -U "jupyter-mcp-server>=2"`.
 
 ## Next release
 
+**A short execution answers at once.** To a client that speaks
+[tasks](/architecture/tasks) at revision 2026-07-28, the execute tools and
+the reactive runs answered a task for every call, however short: running
+`x = 1` became a background task to poll. A call that ends within 5 seconds
+now answers the plain result and creates no task; one still running then
+answers a task for the same run, which is not started again.
+`JUPYTER_MCP_TASK_INLINE_SECONDS` sets the bound, and `0` keeps a task for
+every call. Requires `reactor_mcp_server` 1.5.17.
+
 **`jupyter_cite` cites the open notebook in standalone mode too.** In
 `MCP_SERVER` mode the prompt read the saved file through the Contents API
 first, so a citation right after `insert_cell` or an edit showed the cells as
