@@ -21,6 +21,9 @@ $ pytest tests/test_read_tools_ydoc.py -v
 ```
 """
 
+import contextlib
+from types import SimpleNamespace
+
 import nbformat
 import pytest
 
@@ -345,3 +348,57 @@ class TestJupyterCitePromptYDocFirst:
         )
 
         assert "FILE_SOURCE" in message.content.text
+
+
+class _RemoteNotebookManager(_FakeNotebookManager):
+    """The MCP_SERVER-mode manager: the notebook is reached through its
+    connection, which yields *model* or raises it."""
+
+    def __init__(self, name, path, model):
+        super().__init__(name, path)
+        self._model = model
+
+    @contextlib.asynccontextmanager
+    async def get_notebook_connection(self, name):
+        if isinstance(self._model, Exception):
+            raise self._model
+        yield self._model
+
+
+def _server_client_with_saved(source):
+    """A JupyterServerClient stand-in whose Contents API answers the saved file."""
+    saved = _FakeNotebookModel([source]).as_dict()
+    return SimpleNamespace(
+        contents=SimpleNamespace(get=lambda *args, **kwargs: SimpleNamespace(content=saved))
+    )
+
+
+class TestJupyterCitePromptRemote:
+    """The same in MCP_SERVER mode, where the open notebook is reached through
+    the notebook connection and the file through the Contents API."""
+
+    async def _cite(self, model):
+        return await JupyterCitePrompt().execute(
+            mode=ServerMode.MCP_SERVER,
+            sandbox_server_client=_server_client_with_saved("OLD_SOURCE"),
+            notebook_manager=_RemoteNotebookManager("nb", "nb.ipynb", model),
+            cell_indices="0-",
+            notebook_name="nb",
+            prompt="explain",
+        )
+
+    @pytest.mark.asyncio
+    async def test_cites_open_notebook_over_stale_file(self):
+        """An edited cell and one not yet saved are both cited."""
+        [message] = await self._cite(_FakeNotebookModel(["NEW_SOURCE", "UNSAVED_CELL"]))
+
+        assert "NEW_SOURCE" in message.content.text
+        assert "UNSAVED_CELL" in message.content.text
+        assert "OLD_SOURCE" not in message.content.text
+
+    @pytest.mark.asyncio
+    async def test_unreachable_notebook_is_an_error_not_the_saved_file(self):
+        """As for read_cell: the saved file may be out of date, and nothing in
+        the citation would say so."""
+        with pytest.raises(RuntimeError, match="did not sync"):
+            await self._cite(RuntimeError("Notebook nb.ipynb failed to load: did not sync"))
