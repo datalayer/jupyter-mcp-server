@@ -20,11 +20,14 @@ $ pytest tests/test_execute_records_into_the_task.py -v
 from __future__ import annotations
 
 import contextlib
+import threading
 import time
 
 import pytest
 
 from jupyter_mcp_server import utils
+from jupyter_mcp_server.cell_ids import UnknownCellId
+from jupyter_mcp_server.hooks import HookEvent, HookRegistry
 from jupyter_mcp_server.tools._base import ServerMode
 from jupyter_mcp_server.tools.execute_cell_tool import ExecuteCellTool
 from jupyter_mcp_server.utils import execute_cell_with_forced_sync
@@ -110,12 +113,14 @@ class RunningTask:
     def __init__(self):
         self.stops = []
         self.kept = None
+        self.recorded = threading.Event()
 
     def on_cancel(self, stop):
         self.stops.append(stop)
 
     async def partial(self, result):
         self.kept = result
+        self.recorded.set()
 
 
 @pytest.fixture
@@ -161,6 +166,61 @@ async def test_the_loop_says_how_to_stop_the_cell_and_keeps_what_it_printed(runn
         "content": [{"type": "text", "text": "one\n"}, {"type": "text", "text": "two\n"}]
     }
     assert len(running_task.stops) == 1, "no way to stop the cell"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stream", [True, False])
+@pytest.mark.parametrize("when", ["before", "during"])
+async def test_partial_and_final_outputs_follow_the_cell(monkeypatch, running_task, stream, when):
+    """A collaborator inserts a cell while the hook or the kernel is running."""
+
+    class Notebook(list):
+        @property
+        def cell_ids(self):
+            return [cell["id"] for cell in self]
+
+        def execute_cell(self, cell_index, kernel, timeout=None):
+            cell = self[cell_index]
+            assert cell["id"] == "running"
+            if when == "during":
+                other = {"id": "other", "source": cell["source"], "outputs": TWO_OUTPUTS[1:]}
+                self.insert(0, other)
+            cell["outputs"] = TWO_OUTPUTS[:1]
+            assert running_task.recorded.wait(5)
+            return {"status": "ok", "execution_count": 1}
+
+    notebook = Notebook([{"id": "running", "source": "print(x)", "outputs": []}])
+
+    async def insert_before_execution(event, **kwargs):
+        if event == HookEvent.BEFORE_EXECUTE and when == "before":
+            notebook.insert(0, {"id": "other", "source": "print(y)", "outputs": TWO_OUTPUTS[1:]})
+        return {}
+
+    monkeypatch.setattr(HookRegistry.get_instance(), "fire", insert_before_execution)
+    kernel = FakeKernel()
+    result = await ExecuteCellTool().execute(
+        mode=ServerMode.MCP_SERVER,
+        notebook_manager=FakeNotebookManager(notebook, kernel),
+        cell_index=0,
+        stream=stream,
+        ensure_code_sandbox_alive_fn=lambda: kernel,
+    )
+
+    assert running_task.kept == {"content": [{"type": "text", "text": "one\n"}]}
+    assert result == ["one\n"]
+
+
+def test_a_cell_replaced_during_lookup_does_not_supply_outputs():
+    class Notebook(list):
+        @property
+        def cell_ids(self):
+            ids = [cell["id"] for cell in self]
+            self[1] = {"id": "replacement", "outputs": TWO_OUTPUTS}
+            return ids
+
+    notebook = Notebook([{"id": "other"}, {"id": "running"}])
+    with pytest.raises(UnknownCellId, match="running"):
+        utils.cell_outputs(notebook, 0, "running")
 
 
 @pytest.mark.asyncio

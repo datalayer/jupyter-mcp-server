@@ -17,8 +17,7 @@ from jupyter_mcp_server.hooks import HookEvent, HookRegistry
 from jupyter_mcp_server.reactive import analyze, digest_of, ledger
 from jupyter_mcp_server.tools._base import BaseTool, ServerMode
 from jupyter_mcp_server.utils import (
-    KERNEL_TIMEOUT_GRACE_SECONDS,
-    cell_execution_client,
+    cell_outputs,
     clean_notebook_outputs,
     document_id_from_ws_url,
     emit_execution_progress,
@@ -37,7 +36,7 @@ from jupyter_mcp_server.utils import (
     resolve_notebook_path,
     safe_extract_outputs,
     settle_timed_out_execution,
-    track_pending_execution,
+    start_cell_execution,
     wait_for_code_sandbox_idle,
     wait_for_execution,
     write_notebook_file,
@@ -574,8 +573,10 @@ class ExecuteCellTool(BaseTool):
                         f"Cell index {cell_index} out of range (notebook has {num_cells} cells)"
                     )
 
-                cell_source = str(notebook[cell_index].get("source", ""))
-                self._note_cell(notebook[cell_index].get("id"), cell_source, cell_index)
+                cell = notebook[cell_index]
+                cell_source = str(cell.get("source", ""))
+                cell_id = cell.get("id")
+                self._note_cell(cell_id, cell_source, cell_index)
 
                 # Execution through the runtime's own /execute route: the
                 # runtime runs the cell and writes its outputs into the
@@ -593,7 +594,7 @@ class ExecuteCellTool(BaseTool):
 
                 _config = get_config()
                 if _config.execute_via_http and not _config.uses_sandbox_variant():
-                    http_cell_id = notebook[cell_index].get("id")
+                    http_cell_id = cell_id
                     # Only a real websocket URL carries the RTC room id; the
                     # notebook *path* is never parsed for it (that would make a
                     # bogus `json:notebook:<path>` room and write outputs
@@ -657,22 +658,9 @@ class ExecuteCellTool(BaseTool):
                     # accompany the final snapshot of the cell's outputs.
                     diagnostics: list[str] = []
 
-                    # Start execution in background, on the client that streams
-                    # outputs into the notebook as they come (see
-                    # cell_execution_client). Its output-hook messages and reply
-                    # envelopes are Jupyter-shaped, so the notebook model
-                    # consumes them as-is. Interrupts go to the same client;
-                    # tracking stays on the sandbox.
-                    runner = cell_execution_client(kernel)
-                    execution_task = asyncio.create_task(
-                        asyncio.to_thread(
-                            notebook.execute_cell,
-                            cell_index,
-                            runner,
-                            timeout=timeout_seconds + KERNEL_TIMEOUT_GRACE_SECONDS,
-                        )
+                    runner, execution_task = start_cell_execution(
+                        notebook, cell_index, cell_id, kernel, timeout_seconds
                     )
-                    track_pending_execution(kernel, execution_task)
 
                     # perf_counter: high-res and monotonic. time.time() on Windows
                     # (esp. older CPython) can return the same value twice, so
@@ -709,7 +697,7 @@ class ExecuteCellTool(BaseTool):
 
                         # Keep partial outputs available to readers of the task.
                         try:
-                            current_outputs = notebook[cell_index].get("outputs", [])
+                            current_outputs = cell_outputs(notebook, cell_index, cell_id)
                             if len(current_outputs) > last_output_count:
                                 last_output_count = len(current_outputs)
                                 await keep_outputs_so_far(current_outputs)
@@ -753,7 +741,7 @@ class ExecuteCellTool(BaseTool):
                     # Same extraction as the non-streaming path, so streaming
                     # does not change the outputs a client receives.
                     try:
-                        outputs = safe_extract_outputs(notebook[cell_index].get("outputs", []))
+                        outputs = safe_extract_outputs(cell_outputs(notebook, cell_index, cell_id))
                     except Exception as e:
                         outputs = []
                         diagnostics.append(f"[ERROR reading outputs: {e}]")
@@ -785,10 +773,11 @@ class ExecuteCellTool(BaseTool):
                             timeout_seconds,
                             progress_callback=progress_callback,
                             progress_interval=progress_interval,
+                            cell_id=cell_id,
                         )
 
                         # Get final outputs
-                        outputs = notebook[cell_index].get("outputs", [])
+                        outputs = cell_outputs(notebook, cell_index, cell_id)
                         result = safe_extract_outputs(outputs)
 
                         logger.info(
@@ -814,7 +803,7 @@ class ExecuteCellTool(BaseTool):
 
                         # Return partial outputs if available
                         try:
-                            outputs = notebook[cell_index].get("outputs", [])
+                            outputs = cell_outputs(notebook, cell_index, cell_id)
                             partial_outputs = safe_extract_outputs(outputs)
                             partial_outputs.append(
                                 f"[TIMEOUT ERROR: Execution exceeded {timeout_seconds} seconds]"
