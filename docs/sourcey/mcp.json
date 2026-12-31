@@ -288,7 +288,7 @@
             "type": "string"
           },
           "max_bytes": {
-            "default": 1000000,
+            "default": 262144,
             "description": "Largest file size to return, in bytes; larger files are refused",
             "maximum": 10000000,
             "minimum": 1,

@@ -4,6 +4,7 @@
 
 """Download a file's contents from the Jupyter server tool."""
 
+import asyncio
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -13,7 +14,7 @@ from jupyter_server_client import JupyterServerClient
 from jupyter_mcp_server.tools._base import BaseTool, ServerMode
 
 #: Default largest file `download_file` returns, in bytes.
-DEFAULT_MAX_DOWNLOAD_BYTES = 1_000_000
+DEFAULT_MAX_DOWNLOAD_BYTES = 256 * 1024
 #: Hard ceiling for `max_bytes`, so one call cannot pull an arbitrarily large file into the context.
 MAX_DOWNLOAD_BYTES = 10_000_000
 
@@ -50,7 +51,8 @@ def _contents_getter(
     if mode == ServerMode.MCP_SERVER and sandbox_server_client is not None:
 
         async def get_remote(**options: Any) -> Any:
-            return sandbox_server_client.contents.get(path, **options)
+            # A blocking HTTP call: off the event loop, so a large file does not stall it.
+            return await asyncio.to_thread(sandbox_server_client.contents.get, path, **options)
 
         return get_remote
     raise ValueError(f"Invalid mode or missing required clients: mode={mode}")

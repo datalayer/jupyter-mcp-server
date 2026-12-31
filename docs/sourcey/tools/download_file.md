@@ -16,7 +16,7 @@ base64-encoded. Files larger than max_bytes are refused. Use list_files to find 
 | Parameter | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `path` | string | yes | — | Path of the file, relative to the Jupyter server root |
-| `max_bytes` | integer | no | `1000000` | Largest file size to return, in bytes; larger files are refused |
+| `max_bytes` | integer | no | `262144` | Largest file size to return, in bytes; larger files are refused |
 
 ## Output
 
@@ -53,14 +53,14 @@ base64-encoded. Files larger than max_bytes are refused. Use list_files to find 
     "name": "download_file",
     "arguments": {
       "path": "<path>",
-      "max_bytes": 1000000
+      "max_bytes": 262144
     }
   }
 }
 ```
 
 ```python
-result = await session.call_tool("download_file", arguments={"path": "<path>", "max_bytes": 1000000})
+result = await session.call_tool("download_file", arguments={"path": "<path>", "max_bytes": 262144})
 ```
 
 ## Source
