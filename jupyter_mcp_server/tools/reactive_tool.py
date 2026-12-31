@@ -40,14 +40,17 @@ from jupyter_mcp_server.reactive import (
 )
 from jupyter_mcp_server.tools._base import ServerMode
 
-#: Runs the cell at an index and answers its outputs, as ``execute_cell`` does.
-RunCell = Callable[[int], Awaitable[list[Any]]]
+#: Runs the cell at an index and answers its outputs, as ``execute_cell``
+#: does, and whether the run failed, as the ledger was told.
+RunCell = Callable[[int], Awaitable[tuple[list[Any], bool]]]
 #: Reads the ids of the notebook's cells, in order.
 ReadIds = Callable[[], Awaitable[list[str]]]
 
-#: The words an output starts with when the run did not end well: a refused
-#: request, a lost kernel, a timeout.
-_FAILURE_PREFIXES = ("[ERROR", "[TIMEOUT")
+#: What an output starts with when the run did not end well: a refused
+#: request, a lost kernel, a timeout. These are the server's own words, with
+#: their colon; a cell that prints exactly them reads as failed, which stops
+#: a reaction rather than running one on a doubt.
+_FAILURE_PREFIXES = ("[ERROR:", "[ERROR reading outputs:", "[TIMEOUT ERROR:", "[TIMEOUT at ")
 #: An exception of the cell's own code, as a kernel renders it: a rule, then
 #: the traceback. A traceback the cell printed itself has no rule above it.
 _TRACEBACK = "Traceback (most recent call last)"
@@ -201,7 +204,7 @@ def stale_note(
         graph = build(code_cells(cells))
     except ReactiveError:
         return ""
-    found = states(graph, runs)
+    found = states(graph, runs, ledger.dropped(notebook, kernel))
     if index is not None:
         position = graph.position(index)
         if position is None or found[position].status not in (STALE, FAILED):
@@ -224,9 +227,13 @@ def stale_note(
     )
 
 
-def _id(graph: Graph, position: int) -> str:
+def cell_id_of(graph: Graph, position: int) -> str:
+    """The notebook id of the cell at a graph position, empty when it has none."""
     key = graph.cells[position].key
     return "" if key.startswith("index:") else key
+
+
+_id = cell_id_of
 
 
 class RunAnswer(list):
@@ -269,9 +276,10 @@ async def walk(
 ) -> tuple[list[dict[str, Any]], str]:
     """Run the cells at `positions`, in that order, until one fails.
 
-    Each cell is looked up again by its id before it runs: the notebook is
-    shared, and a cell inserted above while the cells before were running
-    moves every index after it.
+    Each cell, the first too, is looked up again by its id before it runs:
+    the notebook is shared, and a cell inserted above since the plan was
+    made, or while the cells before were running, moves every index after
+    it.
 
     Returns:
         One entry for each cell that ran, and the sentence saying why the
@@ -281,7 +289,7 @@ async def walk(
     for step, position in enumerate(positions):
         cell = graph.cells[position]
         index = cell.index
-        if step and not cell.key.startswith("index:"):
+        if not cell.key.startswith("index:"):
             ids = await read_ids()
             if cell.key not in ids:
                 return ran, (
@@ -289,8 +297,7 @@ async def walk(
                     "from the notebook meanwhile."
                 )
             index = ids.index(cell.key)
-        outputs = await run_cell(index)
-        broke = failed(outputs)
+        outputs, broke = await run_cell(index)
         ran.append(
             {
                 "cell_index": index,
@@ -318,15 +325,13 @@ def graph_of(
 ) -> tuple[Graph, list[State]]:
     """The graph of a notebook's cells and the state of each."""
     graph = build(code_cells(cells))
-    return graph, states(graph, ledger.runs(notebook, kernel))
+    return graph, states(graph, ledger.runs(notebook, kernel), ledger.dropped(notebook, kernel))
 
 
 def position_of(graph: Graph, cells: Sequence[tuple[str, str, str]], index: int) -> int:
     """The graph position of the cell at a notebook index, a code cell."""
     if not 0 <= index < len(cells):
-        raise ValueError(
-            f"Cell index {index} is out of range. Notebook has {len(cells)} cells."
-        )
+        raise ValueError(f"Cell index {index} is out of range. Notebook has {len(cells)} cells.")
     position = graph.position(index)
     if position is None:
         raise ReactiveError(
@@ -362,6 +367,7 @@ def graph_answer(graph: Graph, found: Sequence[State]) -> dict[str, Any]:
 __all__ = [
     "ReactiveError",
     "RunAnswer",
+    "cell_id_of",
     "code_cells",
     "digest_of",
     "failed",

@@ -257,6 +257,34 @@ class TestStale:
         assert [state.status for state in found] == [NOT_RUN, STALE]
         assert "has not run" in found[1].reason
 
+    def test_a_reader_of_a_name_its_cell_stopped_defining_is_stale(self):
+        """`x = 1` becomes `del x` and runs: no cell defines `x` any more, so
+        no parent says the reader's output no longer holds. The ledger does."""
+        graph = build(cells("x = 1", "print(x)"))
+        for cell in graph.cells:
+            ledger.record("nb", "k", cell.key, cell.analysis.digest, defs=cell.analysis.defs)
+        edited = build(cells("del x", "print(x)"))
+        first = edited.cells[0]
+        ledger.record("nb", "k", first.key, first.analysis.digest, defs=first.analysis.defs)
+        found = states(edited, ledger.runs("nb", "k"), ledger.dropped("nb", "k"))
+        assert [state.status for state in found] == [FRESH, STALE]
+        assert found[1].reason == (
+            "It reads `x`, which the cell that defined it stopped defining after it ran."
+        )
+        # Run again, it is what it is: its output says what the kernel holds.
+        reader = edited.cells[1]
+        ledger.record("nb", "k", reader.key, reader.analysis.digest, failed=True)
+        found = states(edited, ledger.runs("nb", "k"), ledger.dropped("nb", "k"))
+        assert found[1].status == FAILED
+
+    def test_a_cell_run_again_with_the_same_names_drops_nothing(self):
+        graph = build(cells("x = 1", "print(x)"))
+        for index in (0, 1, 0, 1):
+            cell = graph.cells[index]
+            ledger.record("nb", "k", cell.key, cell.analysis.digest, defs=cell.analysis.defs)
+        assert ledger.dropped("nb", "k") == {}
+        assert statuses(graph) == [FRESH, FRESH]
+
     def test_a_failed_cell_is_failed_and_what_reads_from_it_is_stale(self):
         graph = build(cells("x = 1/0", "print(x)"))
         ledger.record("nb", "k", "c0", digest_of("x = 1/0"), failed=True)

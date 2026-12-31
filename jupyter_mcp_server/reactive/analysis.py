@@ -40,7 +40,9 @@ from __future__ import annotations
 import ast
 import builtins
 import hashlib
+import io
 import re
+import tokenize
 from collections import OrderedDict
 from dataclasses import dataclass
 
@@ -53,6 +55,10 @@ MAX_SOURCE_CHARS = 200_000
 
 #: How many analyses are kept, by source hash.
 CACHE_SIZE = 4096
+
+#: Past this many lines, a cell the plain reading of IPython syntax cannot
+#: parse is not read a second time, line by line.
+_MAX_CAREFUL_LINES = 2000
 
 _PARSE_FLAGS = ast.PyCF_ONLY_AST | ast.PyCF_ALLOW_TOP_LEVEL_AWAIT
 
@@ -87,13 +93,16 @@ def digest_of(source: str) -> str:
 
 
 class _Scope:
-    __slots__ = ("bound", "globals", "kind", "loads", "nonlocals", "parent")
+    __slots__ = ("bound", "early", "globals", "kind", "loads", "nonlocals", "parent")
 
     def __init__(self, kind: str, parent: _Scope | None) -> None:
         self.kind = kind  # module, function, class or comprehension
         self.parent = parent
         self.bound: set[str] = set()
         self.loads: set[str] = set()
+        #: In a class body, the names loaded before the body bound them: such
+        #: a load is looked up outside the class.
+        self.early: set[str] = set()
         self.globals: set[str] = set()
         self.nonlocals: set[str] = set()
 
@@ -153,7 +162,29 @@ class _Names(ast.NodeVisitor):
         elif isinstance(node.ctx, ast.Del):
             self._delete(node.id)
         else:
-            self.scope.loads.add(node.id)
+            scope = self.scope
+            scope.loads.add(node.id)
+            if scope.kind == "class" and node.id not in scope.bound:
+                scope.early.add(node.id)
+
+    def visit_Assign(self, node: ast.Assign) -> None:
+        # The value first, as Python evaluates it: `x = x` in a class body
+        # reads the `x` outside before it binds its own.
+        self.visit(node.value)
+        for target in node.targets:
+            self.visit(target)
+
+    def visit_AugAssign(self, node: ast.AugAssign) -> None:
+        self.visit(node.value)
+        scope = self.scope
+        if (
+            scope.kind == "class"
+            and isinstance(node.target, ast.Name)
+            and node.target.id not in scope.bound
+        ):
+            scope.loads.add(node.target.id)
+            scope.early.add(node.target.id)
+        self.visit(node.target)
 
     def visit_NamedExpr(self, node: ast.NamedExpr) -> None:
         # `:=` in a comprehension binds in the scope around it.
@@ -164,6 +195,18 @@ class _Names(ast.NodeVisitor):
         self.visit(node.value)
 
     def visit_AnnAssign(self, node: ast.AnnAssign) -> None:
+        if self.scope.kind == "function":
+            # Python does not evaluate the annotation of a function's local,
+            # so the names in it are not read: only the value is, and the
+            # target is bound as any assignment binds it.
+            if node.value is not None:
+                self.visit(node.value)
+                self.visit(node.target)
+            elif isinstance(node.target, ast.Name):
+                self._bind(node.target.id)
+            else:
+                self.visit(node.target)
+            return
         if node.value is None and isinstance(node.target, ast.Name):
             # `x: int` declares and binds nothing in the namespace; in a
             # function it still makes `x` a local.
@@ -171,7 +214,10 @@ class _Names(ast.NodeVisitor):
                 self._bind(node.target.id)
             self.visit(node.annotation)
             return
-        self.generic_visit(node)
+        self.visit(node.annotation)
+        if node.value is not None:
+            self.visit(node.value)
+        self.visit(node.target)
 
     def visit_Global(self, node: ast.Global) -> None:
         self.scope.globals.update(node.names)
@@ -336,7 +382,9 @@ class _Names(ast.NodeVisitor):
         if scope is self.module or name in scope.globals:
             return True
         if name in scope.bound:
-            return False
+            # A class body that loads a name before binding it finds it in
+            # the namespace, whatever the functions around it bind.
+            return name in scope.early
         outer = scope.parent
         while outer is not None and outer is not self.module:
             if name in outer.globals:
@@ -364,18 +412,44 @@ class _Names(ast.NodeVisitor):
         )
 
 
-def _without_ipython_syntax(source: str) -> str:
+def _starts_statement(before: list[str]) -> bool:
+    """Whether a line after the lines `before` starts a statement, rather
+    than continuing one: no bracket or string is left open above it, and the
+    line above does not end with a backslash."""
+    if before and before[-1].rstrip().endswith("\\"):
+        return False
+    try:
+        for _ in tokenize.generate_tokens(io.StringIO("\n".join(before) + "\n").readline):
+            pass
+    except tokenize.TokenError:
+        return False
+    except (SyntaxError, ValueError):
+        return True
+    return True
+
+
+def _without_ipython_syntax(source: str, careful: bool = False) -> str:
     """The source with the lines only IPython understands made inert.
 
     ``%magic`` and ``!command`` lines become ``pass``, ``x = !command``
     becomes ``x = None`` and ``thing?`` becomes ``pass``, each on its own
     line so that the line numbers of an error stay true.
+
+    Args:
+        careful: Leave a ``%`` or ``!`` line that continues a Python
+            expression as it is (a modulo at the start of a line, in
+            brackets). Each such line costs a tokenizing of what is above it, so
+            this is the second try, for the cells the plain one cannot read.
     """
     lines = []
     for line in source.split("\n"):
         stripped = line.lstrip()
         indent = line[: len(line) - len(stripped)]
         if stripped.startswith(("%", "!")):
+            if careful and not _starts_statement(lines):
+                # The line continues a Python expression: `% b)` is a modulo.
+                lines.append(line)
+                continue
             lines.append(f"{indent}pass")
             continue
         assigned = _ASSIGNED_MAGIC.match(line)
@@ -397,7 +471,15 @@ def _parse(source: str) -> ast.Module:
         cleaned = _without_ipython_syntax(source)
         if cleaned == source:
             raise
-        return compile(cleaned, "<cell>", "exec", flags=_PARSE_FLAGS, dont_inherit=True)
+        try:
+            return compile(cleaned, "<cell>", "exec", flags=_PARSE_FLAGS, dont_inherit=True)
+        except SyntaxError:
+            if source.count("\n") > _MAX_CAREFUL_LINES:
+                raise
+            careful = _without_ipython_syntax(source, careful=True)
+            if careful in (cleaned, source):
+                raise
+            return compile(careful, "<cell>", "exec", flags=_PARSE_FLAGS, dont_inherit=True)
 
 
 def _analyze(source: str, digest: str) -> CellAnalysis:
@@ -423,9 +505,7 @@ def _analyze(source: str, digest: str) -> CellAnalysis:
     try:
         names.visit(tree)
     except RecursionError:
-        return CellAnalysis(
-            digest=digest, error="The cell is nested too deeply to be analysed."
-        )
+        return CellAnalysis(digest=digest, error="The cell is nested too deeply to be analysed.")
     defs, refs, deletes = names.names()
     return CellAnalysis(digest=digest, defs=defs, refs=refs, deletes=deletes)
 

@@ -142,6 +142,11 @@ class TestHelpers:
             # A traceback the cell printed itself is an output, not a failure.
             (["Traceback (most recent call last):\n  File ...\nValueError: caught"], False),
             ([ImageContent(type="image", data="aGk=", mimeType="image/png")], False),
+            # What a cell prints is its output: only the server's own words,
+            # with their colon, say a run failed.
+            (["[ERROR] handled\n"], False),
+            (["[TIMEOUT] retried, fine\n"], False),
+            (["[TIMEOUT at 5.0s: Interrupting execution]"], True),
         ],
     )
     def test_a_failed_run_is_told_from_its_outputs(self, outputs, broke):
@@ -259,7 +264,7 @@ class TestTheWalk:
 
         async def run_cell(index):
             ran_at.append(index)
-            return [f"out {index}"]
+            return [f"out {index}"], False
 
         async def read_ids():
             return [key for _, key, _ in CELLS]
@@ -278,7 +283,9 @@ class TestTheWalk:
 
         async def run_cell(index):
             ran_at.append(index)
-            return ["[ERROR: boom]"] if index == 2 else []
+            # The status is the one the run reports, whatever the text reads
+            # like: an exception rendered without a rule above it is one.
+            return (["ZeroDivisionError: division by zero"], True) if index == 2 else ([], False)
 
         async def read_ids():
             return [key for _, key, _ in CELLS]
@@ -290,26 +297,55 @@ class TestTheWalk:
         assert ran[-1]["status"] == "error"
         assert stopped == "Cell 2 failed, so the 1 cell after it was not run."
 
+    async def test_what_a_cell_prints_does_not_stop_the_walk(self):
+        graph = self._graph()
+
+        async def run_cell(index):
+            return ["[ERROR: printed by the cell, which went on]"], False
+
+        async def read_ids():
+            return [key for _, key, _ in CELLS]
+
+        ran, stopped = await reactive_tool.walk(
+            graph, [0, 1, 2], run_cell=run_cell, read_ids=read_ids, images=[]
+        )
+        assert [entry["status"] for entry in ran] == ["ok", "ok", "ok"] and stopped == ""
+
     async def test_a_cell_that_moved_meanwhile_is_run_where_it_is_now(self):
         graph = self._graph()
         ran_at: list[int] = []
 
         async def run_cell(index):
             ran_at.append(index)
-            return []
+            return [], False
 
         async def read_ids():
-            # Somebody inserted a cell at the top while the first cell ran.
+            # Somebody inserted a cell at the top since the plan was made:
+            # the first cell too is run where it is now.
             return ["new", *(key for _, key, _ in CELLS)]
 
         await reactive_tool.walk(graph, [0, 1, 2], run_cell=run_cell, read_ids=read_ids, images=[])
-        assert ran_at == [1, 3, 4]
+        assert ran_at == [2, 3, 4]
+
+    async def test_a_first_cell_removed_meanwhile_runs_nothing(self):
+        graph = self._graph()
+
+        async def run_cell(index):
+            raise AssertionError("nothing should run")
+
+        async def read_ids():
+            return ["m0", "b", "c"]
+
+        ran, stopped = await reactive_tool.walk(
+            graph, [0, 1, 2], run_cell=run_cell, read_ids=read_ids, images=[]
+        )
+        assert ran == [] and "removed" in stopped
 
     async def test_a_cell_removed_meanwhile_stops_the_walk(self):
         graph = self._graph()
 
         async def run_cell(index):
-            return []
+            return [], False
 
         async def read_ids():
             return ["m0", "a", "c"]
@@ -400,6 +436,52 @@ class TestEveryRunIsWritten:
         await ExecuteCellTool().execute(**common, cell_index=0)
         assert ledger.runs("nb", "kernel-1")[ids[0]].failed is True
 
+    async def test_the_status_of_the_run_is_kept_on_the_tool(self, a_notebook_file):
+        common, _, _ = a_notebook_file(
+            [{"output_type": "error", "ename": "ZeroDivisionError", "evalue": "division by zero",
+              "traceback": ["ZeroDivisionError: division by zero"]}]
+        )
+        tool = ExecuteCellTool()
+        await tool.execute(**common, cell_index=0)
+        assert tool.broke is True
+        common, _, _ = a_notebook_file([{"output_type": "stream", "name": "stdout", "text": "ok\n"}])
+        tool = ExecuteCellTool()
+        await tool.execute(**common, cell_index=0)
+        assert tool.broke is False
+
+    async def test_a_run_is_written_to_the_notebook_it_started_on(self, a_notebook_file):
+        """Another client activating another notebook while a cell runs does
+        not move the run to that notebook."""
+        common, ids, manager = a_notebook_file([])
+        manager.add_notebook("other", {"id": "kernel-2"}, server_url="local", path="other.ipynb")
+        tool = ExecuteCellTool()
+        run = tool._run
+
+        async def run_then_switch(mode, **arguments):
+            outputs = await run(mode, **arguments)
+            manager.set_current_notebook("other")
+            return outputs
+
+        tool._run = run_then_switch
+        await tool.execute(**common, cell_index=0)
+        assert set(ledger.runs("nb", "kernel-1")) == {ids[0]}
+        assert ledger.runs("other", "kernel-2") == {}
+
+    async def test_a_run_is_recorded_with_the_names_it_defines(self, a_notebook_file):
+        common, ids, _ = a_notebook_file([])
+        await ExecuteCellTool().execute(**common, cell_index=1)
+        assert ledger.runs("nb", "kernel-1")[ids[1]].defs == frozenset({"y"})
+
+    async def test_a_restart_forgets_every_notebook_of_the_kernel(self, a_notebook_file):
+        from jupyter_mcp_server.tools.restart_notebook_tool import RestartNotebookTool
+
+        ledger.record("one", "shared", "c0", "d")
+        ledger.record("two", "shared", "c0", "d")
+        ledger.record("apart", "its-own", "c0", "d")
+        await RestartNotebookTool()._report_restarted("shared", "one")
+        assert ledger.runs("one", "shared") == {} and ledger.runs("two", "shared") == {}
+        assert set(ledger.runs("apart", "its-own")) == {"c0"}
+
     async def test_a_call_that_ran_nothing_records_nothing(self, a_notebook_file):
         common, _, _ = a_notebook_file([])
         with pytest.raises(ValueError, match="out of range"):
@@ -446,6 +528,7 @@ class TestAReactiveRunAsATask:
         async def execute(self, mode, **arguments):
             await gate.wait()
             ran.append(arguments["cell_index"])
+            self.broke = False
             return [f"cell {arguments['cell_index']} ran"]
 
         monkeypatch.setattr(server, "_reactive_cells", cells)
@@ -640,6 +723,21 @@ async def test_reactive_cells_over_mcp(mcp_server_url, content_dir):
             )
             assert [entry["cell_index"] for entry in fixed["reactions"]] == [2, 3, 5]
             assert fixed["reactions"][2]["outputs"] == ["6\n"] and fixed["stale"] == []
+
+            # A cell that stops defining its name leaves its readers stale,
+            # though no cell is their parent any more.
+            renamed = await _call(
+                client, "reactive_run_cell", cell_index=1, cell_source="x2 = 3", notebook_name=name
+            )
+            assert renamed["status"] == "ok" and renamed["reactions"] == []
+            assert [entry["cell_index"] for entry in renamed["stale"]] == [2, 3, 5]
+            assert "stopped defining" in renamed["stale"][0]["reason"]
+            assert "[STALE OUTPUT" in str(await client.read_cell(2))
+            back = await _call(
+                client, "reactive_run_cell", cell_index=1, cell_source="x = 2", notebook_name=name
+            )
+            assert [entry["cell_index"] for entry in back["reactions"]] == [2, 3, 5]
+            assert back["stale"] == []
 
             # Removing a cell: its readers have nothing to read.
             removed = await _call(client, "reactive_remove_cell", cell_index=1, notebook_name=name)

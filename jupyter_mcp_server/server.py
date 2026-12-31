@@ -2258,8 +2258,11 @@ def _reactive_runner(notebook_name, timeout, stream, progress_interval, ctx):
     progress_callback = __make_execution_progress_callback(ctx)
 
     async def run_cell(index: int):
-        return await safe_notebook_operation(
-            lambda: ExecuteCellTool().execute(
+        tools: list[ExecuteCellTool] = []
+
+        def execute():
+            tools.append(ExecuteCellTool())
+            return tools[-1].execute(
                 mode=server_context.mode,
                 sandbox_server_client=server_context.sandbox_server_client,
                 contents_manager=server_context.contents_manager,
@@ -2272,24 +2275,30 @@ def _reactive_runner(notebook_name, timeout, stream, progress_interval, ctx):
                 ensure_code_sandbox_alive_fn=__ensure_code_sandbox_alive,
                 progress_callback=progress_callback,
                 notebook_name=notebook_name,
-            ),
-            max_retries=1,
-        )
+            )
+
+        outputs = await safe_notebook_operation(execute, max_retries=1)
+        # The status the ledger was told, and not one read from the text.
+        return outputs, tools[-1].broke or reactive_tool.failed(outputs)
 
     return run_cell
 
 
-#: One reactive run at a time on a notebook. The kernel runs one cell at a
-#: time anyway; without this, the cells of two runs asked for together would
-#: alternate, and each answer would describe a state the other was changing.
+#: One reactive run at a time on a notebook, from the read its plan is made
+#: of to its last cell: a run writes a source or inserts a cell, plans, then
+#: runs. The kernel runs one cell at a time anyway; without this, a second
+#: run could change a cell the first is about to run on a plan made before.
 _reactive_locks: dict[str, asyncio.Lock] = {}
 
 
-async def _reactive_walk(graph, positions, notebook_name, run_cell):
-    """Walk a plan, and say what is stale once it ended."""
-    images: list[ImageContent] = []
+def _reactive_lock(notebook_name: str | None) -> asyncio.Lock:
     name, _ = reactive_tool.notebook_and_kernel(notebook_manager, notebook_name)
-    lock = _reactive_locks.setdefault(name, asyncio.Lock())
+    return _reactive_locks.setdefault(name, asyncio.Lock())
+
+
+async def _reactive_walk(graph, positions, notebook_name, run_cell):
+    """Walk a plan, and say what is stale once it ended. Under the lock."""
+    images: list[ImageContent] = []
 
     async def read_ids() -> list[str]:
         return await cell_ids.cell_ids(
@@ -2299,15 +2308,24 @@ async def _reactive_walk(graph, positions, notebook_name, run_cell):
             notebook_name=notebook_name,
         )
 
-    async with lock:
-        ran, stopped = await reactive_tool.walk(
-            graph, positions, run_cell=run_cell, read_ids=read_ids, images=images
-        )
+    ran, stopped = await reactive_tool.walk(
+        graph, positions, run_cell=run_cell, read_ids=read_ids, images=images
+    )
     for entry in ran:
         cell_ids.note_cell(entry["cell_id"])
     # The kernel is read again: a run that found it gone bound another.
     name, kernel = reactive_tool.notebook_and_kernel(notebook_manager, notebook_name)
-    found = reactive.states(graph, reactive.ledger.runs(name, kernel))
+    # And the notebook: people edit and move cells while a run lasts, and
+    # what is stale is said of the notebook as it is now. The graph the run
+    # was planned on answers if it cannot be read again.
+    try:
+        graph, found = reactive_tool.graph_of(
+            await _reactive_cells(notebook_name), name, kernel
+        )
+    except Exception:
+        found = reactive.states(
+            graph, reactive.ledger.runs(name, kernel), reactive.ledger.dropped(name, kernel)
+        )
     stale = reactive_tool.stale_cells(graph, found)
     return ran, stopped, stale, images
 
@@ -2325,6 +2343,21 @@ async def _reactive_run(cell_index: int, notebook_name, react: bool, run_cell):
     ran, stopped, stale, images = await _reactive_walk(
         graph, [position, *plan], notebook_name, run_cell
     )
+    if not ran:
+        return reactive_tool.RunAnswer(
+            {
+                "cell_index": cell_index,
+                "cell_id": reactive_tool.cell_id_of(graph, position),
+                "status": "not_run",
+                "outputs": [],
+                "defs": sorted(graph.cells[position].analysis.defs),
+                "refs": graph.reads(position),
+                "reactions": [],
+                "stale": stale,
+                "message": f"Nothing ran. {stopped}",
+            },
+            images,
+        )
     first, reactions = ran[0], ran[1:]
     if first["status"] != "ok":
         message = f"Cell {first['cell_index']} failed, so nothing that reads from it was run."
@@ -2417,38 +2450,39 @@ async def reactive_run_cell(
     cell that ran after it, and `stale`, the cells whose output still does
     not hold.
     """
-    cell_index = await _reactive_index(cell_index, cell_id, notebook_name)
-    if cell_source is not None:
-        # Checked with the new source before it is written: a source the
-        # rules refuse is not left in the notebook by a call that then fails.
-        cells = await _reactive_cells(notebook_name)
-        if 0 <= cell_index < len(cells):
-            kind, key, _ = cells[cell_index]
-            cells[cell_index] = (kind, key, cell_source)
-        graph = reactive.build(reactive_tool.code_cells(cells))
-        position = reactive_tool.position_of(graph, cells, cell_index)
-        if react:
-            graph.plan(position)
-        else:
-            graph.check({position})
-        await safe_notebook_operation(
-            lambda: OverwriteCellSourceTool().execute(
-                mode=server_context.mode,
-                sandbox_server_client=server_context.sandbox_server_client,
-                contents_manager=server_context.contents_manager,
-                kernel_manager=server_context.kernel_manager,
-                notebook_manager=notebook_manager,
-                cell_index=cell_index,
-                cell_source=cell_source,
-                notebook_name=notebook_name,
+    async with _reactive_lock(notebook_name):
+        cell_index = await _reactive_index(cell_index, cell_id, notebook_name)
+        if cell_source is not None:
+            # Checked with the new source before it is written: a source the
+            # rules refuse is not left in the notebook by a call that then fails.
+            cells = await _reactive_cells(notebook_name)
+            if 0 <= cell_index < len(cells):
+                kind, key, _ = cells[cell_index]
+                cells[cell_index] = (kind, key, cell_source)
+            graph = reactive.build(reactive_tool.code_cells(cells))
+            position = reactive_tool.position_of(graph, cells, cell_index)
+            if react:
+                graph.plan(position)
+            else:
+                graph.check({position})
+            await safe_notebook_operation(
+                lambda: OverwriteCellSourceTool().execute(
+                    mode=server_context.mode,
+                    sandbox_server_client=server_context.sandbox_server_client,
+                    contents_manager=server_context.contents_manager,
+                    kernel_manager=server_context.kernel_manager,
+                    notebook_manager=notebook_manager,
+                    cell_index=cell_index,
+                    cell_source=cell_source,
+                    notebook_name=notebook_name,
+                )
             )
+        return await _reactive_run(
+            cell_index,
+            notebook_name,
+            react,
+            _reactive_runner(notebook_name, timeout, stream, progress_interval, ctx),
         )
-    return await _reactive_run(
-        cell_index,
-        notebook_name,
-        react,
-        _reactive_runner(notebook_name, timeout, stream, progress_interval, ctx),
-    )
 
 
 @mcp.tool(
@@ -2489,42 +2523,43 @@ async def reactive_run_code(
     inserted. The answer names the new cell (`cell_index`, `cell_id`): use
     them with reactive_run_cell to change it later.
     """
-    cells = await _reactive_cells(notebook_name)
-    at = len(cells) if cell_index == -1 else cell_index
-    if at > len(cells):
-        raise ValueError(
-            f"Cell index {cell_index} is out of range. Notebook has {len(cells)} cells."
+    async with _reactive_lock(notebook_name):
+        cells = await _reactive_cells(notebook_name)
+        at = len(cells) if cell_index == -1 else cell_index
+        if at > len(cells):
+            raise ValueError(
+                f"Cell index {cell_index} is out of range. Notebook has {len(cells)} cells."
+            )
+        planned = [*cells[:at], ("code", "", code), *cells[at:]]
+        graph = reactive.build(reactive_tool.code_cells(planned))
+        position = reactive_tool.position_of(graph, planned, at)
+        if react:
+            graph.plan(position)
+        else:
+            graph.check({position})
+        inserted = await safe_notebook_operation(
+            lambda: InsertCellTool().execute(
+                mode=server_context.mode,
+                sandbox_server_client=server_context.sandbox_server_client,
+                contents_manager=server_context.contents_manager,
+                kernel_manager=server_context.kernel_manager,
+                notebook_manager=notebook_manager,
+                cell_index=cell_index,
+                cell_source=code,
+                cell_type="code",
+                notebook_name=notebook_name,
+            )
         )
-    planned = [*cells[:at], ("code", "", code), *cells[at:]]
-    graph = reactive.build(reactive_tool.code_cells(planned))
-    position = reactive_tool.position_of(graph, planned, at)
-    if react:
-        graph.plan(position)
-    else:
-        graph.check({position})
-    inserted = await safe_notebook_operation(
-        lambda: InsertCellTool().execute(
-            mode=server_context.mode,
-            sandbox_server_client=server_context.sandbox_server_client,
-            contents_manager=server_context.contents_manager,
-            kernel_manager=server_context.kernel_manager,
-            notebook_manager=notebook_manager,
-            cell_index=cell_index,
-            cell_source=code,
-            cell_type="code",
-            notebook_name=notebook_name,
+        if isinstance(inserted, str):
+            match = re.search(r"Cell inserted successfully at index (-?\d+)", inserted)
+            if match:
+                at = int(match.group(1))
+        return await _reactive_run(
+            at,
+            notebook_name,
+            react,
+            _reactive_runner(notebook_name, timeout, stream, progress_interval, ctx),
         )
-    )
-    if isinstance(inserted, str):
-        match = re.search(r"Cell inserted successfully at index (-?\d+)", inserted)
-        if match:
-            at = int(match.group(1))
-    return await _reactive_run(
-        at,
-        notebook_name,
-        react,
-        _reactive_runner(notebook_name, timeout, stream, progress_interval, ctx),
-    )
 
 
 @mcp.tool(
@@ -2564,36 +2599,37 @@ async def reactive_run_stale(
     failed. The run stops at the first cell that fails. The answer lists
     what ran in `ran` and what is still stale in `stale`.
     """
-    cells = await _reactive_cells(notebook_name)
-    name, kernel = reactive_tool.notebook_and_kernel(notebook_manager, notebook_name)
-    graph, found = reactive_tool.graph_of(cells, name, kernel)
-    wanted = {reactive.STALE, reactive.FAILED}
-    if include_not_run:
-        wanted.add(reactive.NOT_RUN)
-    targets = {position for position, state in enumerate(found) if state.status in wanted}
-    if not targets:
-        return reactive_tool.RunAnswer(
-            {"ran": [], "stale": [], "message": "No cell is stale: nothing was run."}
+    async with _reactive_lock(notebook_name):
+        cells = await _reactive_cells(notebook_name)
+        name, kernel = reactive_tool.notebook_and_kernel(notebook_manager, notebook_name)
+        graph, found = reactive_tool.graph_of(cells, name, kernel)
+        wanted = {reactive.STALE, reactive.FAILED}
+        if include_not_run:
+            wanted.add(reactive.NOT_RUN)
+        targets = {position for position, state in enumerate(found) if state.status in wanted}
+        if not targets:
+            return reactive_tool.RunAnswer(
+                {"ran": [], "stale": [], "message": "No cell is stale: nothing was run."}
+            )
+        graph.check(targets)
+        order = graph.ordered(targets)
+        ran, stopped, stale, images = await _reactive_walk(
+            graph,
+            order,
+            notebook_name,
+            _reactive_runner(notebook_name, timeout, stream, progress_interval, ctx),
         )
-    graph.check(targets)
-    order = graph.ordered(targets)
-    ran, stopped, stale, images = await _reactive_walk(
-        graph,
-        order,
-        notebook_name,
-        _reactive_runner(notebook_name, timeout, stream, progress_interval, ctx),
-    )
-    message = f"{len(ran)} cell{'s' if len(ran) != 1 else ''} ran."
-    if stopped:
-        message += f" {stopped}"
-    elif stale:
-        message += (
-            f" {len(stale)} still stale: they read from cells that have not run on this "
-            "kernel (include_not_run runs those too)."
-        )
-    else:
-        message += " No output is stale."
-    return reactive_tool.RunAnswer({"ran": ran, "stale": stale, "message": message}, images)
+        message = f"{len(ran)} cell{'s' if len(ran) != 1 else ''} ran."
+        if stopped:
+            message += f" {stopped}"
+        elif stale:
+            message += (
+                f" {len(stale)} still stale: they read from cells that have not run on this "
+                "kernel (include_not_run runs those too)."
+            )
+        else:
+            message += " No output is stale."
+        return reactive_tool.RunAnswer({"ran": ran, "stale": stale, "message": message}, images)
 
 
 @mcp.tool(
@@ -2693,64 +2729,65 @@ async def reactive_remove_cell(
     nothing is run. The cells that read one of those names, which no other
     cell defines, are listed in `orphans` and read as stale from then on.
     """
-    cell_index = await _reactive_index(cell_index, cell_id, notebook_name)
-    cells = await _reactive_cells(notebook_name)
-    graph = reactive.build(reactive_tool.code_cells(cells))
-    position = reactive_tool.position_of(graph, cells, cell_index)
-    defined = graph.cells[position].analysis.defs
-    orphans = []
-    for child in sorted(graph.children[position]):
-        lost = sorted(
-            name
-            for name in graph.cells[child].analysis.refs & defined
-            if graph.definers.get(name) == [position]
-        )
-        if lost:
-            orphans.append((child, lost))
-    await safe_notebook_operation(
-        lambda: DeleteCellTool().execute(
-            mode=server_context.mode,
-            sandbox_server_client=server_context.sandbox_server_client,
-            contents_manager=server_context.contents_manager,
-            kernel_manager=server_context.kernel_manager,
-            notebook_manager=notebook_manager,
-            cell_indices=[cell_index],
-            include_source=False,
-            notebook_name=notebook_name,
-        )
-    )
-    name, kernel = reactive_tool.notebook_and_kernel(notebook_manager, notebook_name)
-    listed = []
-    for child, lost in orphans:
-        node = graph.cells[child]
-        names = ", ".join(f"`{one}`" for one in lost)
-        reactive.ledger.invalidate(
-            name, kernel, node.key, f"The cell that defined {names} was removed."
-        )
-        listed.append(
-            {
-                # Where the cell is now that the one above it is gone.
-                "cell_index": node.index - (node.index > cell_index),
-                "cell_id": cells[node.index][1],
-                "names": lost,
-            }
-        )
-    return {
-        "removed": True,
-        "cell_index": cell_index,
-        "cell_id": cells[cell_index][1],
-        "defs": sorted(defined),
-        "orphans": listed,
-        "message": (
-            f"Cell {cell_index} was removed. "
-            + (
-                f"{len(listed)} cell{'s' if len(listed) > 1 else ''} read"
-                f"{'s' if len(listed) == 1 else ''} a name only it defined: see `orphans`."
-                if listed
-                else "No cell read a name only it defined."
+    async with _reactive_lock(notebook_name):
+        cell_index = await _reactive_index(cell_index, cell_id, notebook_name)
+        cells = await _reactive_cells(notebook_name)
+        graph = reactive.build(reactive_tool.code_cells(cells))
+        position = reactive_tool.position_of(graph, cells, cell_index)
+        defined = graph.cells[position].analysis.defs
+        orphans = []
+        for child in sorted(graph.children[position]):
+            lost = sorted(
+                name
+                for name in graph.cells[child].analysis.refs & defined
+                if graph.definers.get(name) == [position]
             )
-        ),
-    }
+            if lost:
+                orphans.append((child, lost))
+        await safe_notebook_operation(
+            lambda: DeleteCellTool().execute(
+                mode=server_context.mode,
+                sandbox_server_client=server_context.sandbox_server_client,
+                contents_manager=server_context.contents_manager,
+                kernel_manager=server_context.kernel_manager,
+                notebook_manager=notebook_manager,
+                cell_indices=[cell_index],
+                include_source=False,
+                notebook_name=notebook_name,
+            )
+        )
+        name, kernel = reactive_tool.notebook_and_kernel(notebook_manager, notebook_name)
+        listed = []
+        for child, lost in orphans:
+            node = graph.cells[child]
+            names = ", ".join(f"`{one}`" for one in lost)
+            reactive.ledger.invalidate(
+                name, kernel, node.key, f"The cell that defined {names} was removed."
+            )
+            listed.append(
+                {
+                    # Where the cell is now that the one above it is gone.
+                    "cell_index": node.index - (node.index > cell_index),
+                    "cell_id": cells[node.index][1],
+                    "names": lost,
+                }
+            )
+        return {
+            "removed": True,
+            "cell_index": cell_index,
+            "cell_id": cells[cell_index][1],
+            "defs": sorted(defined),
+            "orphans": listed,
+            "message": (
+                f"Cell {cell_index} was removed. "
+                + (
+                    f"{len(listed)} cell{'s' if len(listed) > 1 else ''} read"
+                    f"{'s' if len(listed) == 1 else ''} a name only it defined: see `orphans`."
+                    if listed
+                    else "No cell read a name only it defined."
+                )
+            ),
+        }
 
 
 @mcp.tool(

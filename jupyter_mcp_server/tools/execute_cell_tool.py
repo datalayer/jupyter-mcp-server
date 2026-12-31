@@ -14,7 +14,7 @@ import nbformat
 from mcp.types import ImageContent
 
 from jupyter_mcp_server.hooks import HookEvent, HookRegistry
-from jupyter_mcp_server.reactive import digest_of, ledger
+from jupyter_mcp_server.reactive import analyze, digest_of, ledger
 from jupyter_mcp_server.tools._base import BaseTool, ServerMode
 from jupyter_mcp_server.utils import (
     KERNEL_TIMEOUT_GRACE_SECONDS,
@@ -253,19 +253,32 @@ class ExecuteCellTool(BaseTool):
         notebook is not read again and the kernel is not asked.
         """
         self._ran: tuple[str, str] | None = None
+        #: Whether the run raised, timed out or was refused; what the ledger
+        #: is told, and what a reactive run stops on.
+        self.broke = True
         errors = ledger.watch_errors()
-        broke = True
+        manager = arguments.get("notebook_manager")
+        # The notebook is named before the cell runs: another client may
+        # activate another one while it does. The kernel is read after, since
+        # a run that found it gone bound a new one.
+        notebook, _ = notebook_and_kernel(manager, arguments.get("notebook_name"))
         try:
             outputs = await self._run(mode, **arguments)
-            broke = bool(errors) or failed(outputs)
+            self.broke = bool(errors) or failed(outputs)
             return outputs
         finally:
             if self._ran is not None:
-                notebook, kernel = notebook_and_kernel(
-                    arguments.get("notebook_manager"), arguments.get("notebook_name")
-                )
+                _, kernel = notebook_and_kernel(manager, notebook)
                 cell_id, source = self._ran
-                ledger.record(notebook, kernel, cell_id, digest_of(source), failed=broke)
+                digest = digest_of(source)
+                ledger.record(
+                    notebook,
+                    kernel,
+                    cell_id,
+                    digest,
+                    failed=self.broke,
+                    defs=analyze(source, digest).defs,
+                )
 
     def _note_cell(self, cell_id, source, cell_index: int) -> None:
         """Remember the cell about to run, for the ledger."""

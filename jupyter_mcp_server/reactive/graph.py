@@ -306,13 +306,19 @@ class State:
     reason: str = ""
 
 
-def states(graph: Graph, runs: Mapping[str, Any]) -> list[State]:
+def states(
+    graph: Graph, runs: Mapping[str, Any], dropped: Mapping[str, int] | None = None
+) -> list[State]:
     """The state of every cell of the graph, in the order of its cells.
 
     Args:
         runs: For each cell key that ran on the notebook's kernel, its
             :class:`~jupyter_mcp_server.reactive.ledger.Run`.
+        dropped: For each name a cell stopped defining when it ran again,
+            the number of that run. A cell that read the name and ran before
+            has no cell to read it from any more, so no parent says it.
     """
+    dropped = dropped or {}
     cells = graph.cells
     found: list[State] = []
     for position, cell in enumerate(cells):
@@ -338,11 +344,17 @@ def states(graph: Graph, runs: Mapping[str, Any]) -> list[State]:
                     reason = f"Cell {cells[parent].index}, which it reads from, ran after it."
                 if reason:
                     break
+            if not reason and dropped:
+                for name in sorted(cell.analysis.refs):
+                    if dropped.get(name, 0) > run.sequence:
+                        reason = (
+                            f"It reads `{name}`, which the cell that defined it stopped "
+                            "defining after it ran."
+                        )
+                        break
             found.append(State(STALE, reason) if reason else State(FRESH))
     # What reads from a cell that is not fresh is stale too, however far down.
-    frontier = [
-        position for position, state in enumerate(found) if state.status in (STALE, FAILED)
-    ]
+    frontier = [position for position, state in enumerate(found) if state.status in (STALE, FAILED)]
     while frontier:
         position = frontier.pop()
         for child in graph.children[position]:

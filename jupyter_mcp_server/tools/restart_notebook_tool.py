@@ -26,6 +26,9 @@ class RestartNotebookTool(BaseTool):
         from jupyter_mcp_server.reactive import ledger  # noqa: PLC0415
 
         ledger.forget(notebook_name)
+        # Notebooks can share a kernel: the restart emptied it for all of them.
+        if kernel_id:
+            ledger.forget_kernel(str(kernel_id))
         await HookRegistry.get_instance().fire(
             HookEvent.KERNEL_LIFECYCLE,
             event_type="restarted",

@@ -122,7 +122,17 @@ run.
 
 **A cell that fails stops the run.** The cells after it do not run on a
 half-made state: they are listed in `stale`, and the message says where the
-run stopped. A cell that fails itself runs nothing after it.
+run stopped. A cell that fails itself runs nothing after it. Failed is what
+the run itself reports (an error output of the kernel, a timeout, a refused
+request), not what the cell printed.
+
+**One reactive run at a time on a notebook.** A run holds the notebook from
+the read its plan is made of to its last cell, so a second run asked for
+meanwhile waits and plans on what the first one left. People still edit the
+notebook while a run lasts: every cell, the first too, is looked up by its id
+just before it runs and is run where it is now, a cell removed meanwhile
+stops the run with a sentence, and `stale` is said of the notebook as it is
+when the run ends.
 
 Each cell of a run goes through the path `execute_cell` uses: its outputs are
 written to the notebook, the execution hooks fire for it, and it is recorded
@@ -184,7 +194,7 @@ Each code cell has one status:
 | Status | Meaning |
 |---|---|
 | `fresh` | It ran, with the source it has now, after every cell it reads from |
-| `stale` | Its source changed since it ran; or a cell it reads from ran after it; or a cell it reads from is stale, failed, or has not run; or a cell that defined a name it reads was removed with `reactive_remove_cell` |
+| `stale` | Its source changed since it ran; or a cell it reads from ran after it; or a cell it reads from is stale, failed, or has not run; or a cell that defined a name it reads was removed with `reactive_remove_cell`; or the cell that defined a name it reads was run again with a source that no longer defines it |
 | `failed` | Its last run raised, timed out or was stopped |
 | `not_run` | It has not run on this kernel, as far as this server saw |
 
@@ -213,10 +223,11 @@ of its source, so a cell that did not change is not parsed again.
 
 **What ran is kept in the server's memory**, per notebook, for the kernel the
 notebook is bound to: for each cell, the hash of the source that ran and the
-order of the runs. Every run through this server is recorded, by
+order of the runs, and the names that source defines. Every run through this server is recorded, by
 `execute_cell` and `insert_execute_code_cell` as well as by the reactive
-tools. It describes the kernel's memory, so it is dropped when the kernel
-restarts (`restart_notebook`), when another kernel is bound to the notebook
+tools, under the notebook the run started on. It describes the kernel's
+memory, so it is dropped when the kernel restarts (`restart_notebook`, for
+every notebook bound to that kernel), when another kernel is bound to the notebook
 and when the notebook is released (`unuse_notebook`); it is gone when the
 server stops. Cells then read as `not_run`, and
 `reactive_run_stale(include_not_run=true)` brings the notebook back in order.
@@ -245,10 +256,14 @@ From the syntax tree of each cell, with Python's scoping rules:
 A name bound inside a function, a lambda or a comprehension is local to it. A
 name a function reads and does not bind is a read of the cell, since the
 function finds it in the namespace when it is called. A builtin such as
-`print` is a dependency only when a cell defines that name.
+`print` is a dependency only when a cell defines that name. A class body
+looks a name up outside until it has bound it: `class Config: limit = limit`
+reads `limit`. The annotation of a function's local (`def f(): x: T`) is not
+evaluated by Python and reads nothing; a module or class annotation does.
 
 IPython's own syntax is stepped over: a `%magic` or `!command` line reads and
-defines nothing, `files = !ls` defines `files`, and a cell that starts with a
+defines nothing (a line that continues a Python expression, such as a `%`
+modulo inside brackets, stays Python), `files = !ls` defines `files`, and a cell that starts with a
 cell magic (`%%bash`, `%%sql`) is *opaque*: it runs, and nothing is known of
 its names.
 

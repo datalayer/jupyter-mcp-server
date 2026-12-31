@@ -44,6 +44,8 @@ class Run:
     failed: bool = False
     #: Why the output no longer holds although nothing re-ran, in a sentence.
     invalid: str = ""
+    #: The names the source that ran defines.
+    defs: frozenset[str] = frozenset()
 
 
 @dataclass
@@ -51,6 +53,9 @@ class _Notebook:
     kernel: str
     sequence: int = 0
     runs: dict[str, Run] = field(default_factory=dict)
+    #: For a name a cell defined and, run again, no longer does: the number
+    #: of that run. A cell that read the name before it reads nothing now.
+    dropped: dict[str, int] = field(default_factory=dict)
 
 
 _notebooks: OrderedDict[str, _Notebook] = OrderedDict()
@@ -69,8 +74,22 @@ def _kept(notebook: str, kernel: str) -> _Notebook | None:
     return kept
 
 
-def record(notebook: str, kernel: str, cell: str, digest: str, *, failed: bool = False) -> None:
-    """Write that a cell ran, now."""
+def record(
+    notebook: str,
+    kernel: str,
+    cell: str,
+    digest: str,
+    *,
+    failed: bool = False,
+    defs: frozenset[str] = frozenset(),
+) -> None:
+    """Write that a cell ran, now.
+
+    Args:
+        defs: The names its source defines. A name its run before defined
+            and this one does not is noted as dropped: the graph no longer
+            ties its readers to this cell, and their output is stale.
+    """
     if not cell:
         return
     kept = _kept(notebook, kernel)
@@ -79,7 +98,11 @@ def record(notebook: str, kernel: str, cell: str, digest: str, *, failed: bool =
         if len(_notebooks) > MAX_NOTEBOOKS:
             _notebooks.popitem(last=False)
     kept.sequence += 1
-    kept.runs[cell] = Run(digest=digest, sequence=kept.sequence, failed=failed)
+    before = kept.runs.get(cell)
+    if before is not None:
+        for name in before.defs - defs:
+            kept.dropped[name] = kept.sequence
+    kept.runs[cell] = Run(digest=digest, sequence=kept.sequence, failed=failed, defs=defs)
 
 
 def invalidate(notebook: str, kernel: str, cell: str, reason: str) -> None:
@@ -89,7 +112,11 @@ def invalidate(notebook: str, kernel: str, cell: str, reason: str) -> None:
         return
     run = kept.runs[cell]
     kept.runs[cell] = Run(
-        digest=run.digest, sequence=run.sequence, failed=run.failed, invalid=reason
+        digest=run.digest,
+        sequence=run.sequence,
+        failed=run.failed,
+        invalid=reason,
+        defs=run.defs,
     )
 
 
@@ -98,6 +125,13 @@ def runs(notebook: str, kernel: str) -> dict[str, Run]:
     nothing ran, or when the kernel is another one."""
     kept = _kept(notebook, kernel)
     return kept.runs if kept is not None else {}
+
+
+def dropped(notebook: str, kernel: str) -> dict[str, int]:
+    """The names a cell stopped defining, each with the number of the run
+    that dropped it."""
+    kept = _kept(notebook, kernel)
+    return kept.dropped if kept is not None else {}
 
 
 #: The error outputs seen while a cell runs. A list, so what a helper task or
@@ -124,6 +158,13 @@ def note_error() -> None:
 def forget(notebook: str) -> None:
     """Drop what ran on a notebook: its kernel restarted, or it was closed."""
     _notebooks.pop(notebook, None)
+
+
+def forget_kernel(kernel: str) -> None:
+    """Drop what ran on a kernel, for every notebook bound to it: notebooks
+    can share one, and a restart empties the memory of all of them."""
+    for notebook in [name for name, kept in _notebooks.items() if kept.kernel == kernel]:
+        del _notebooks[notebook]
 
 
 def clear() -> None:

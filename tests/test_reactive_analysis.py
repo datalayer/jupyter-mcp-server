@@ -134,6 +134,41 @@ def test_names(source, defs, refs):
     assert names(source) == (defs, refs)
 
 
+class TestClassBodies:
+    """A class body looks a name up outside until it has bound it."""
+
+    def test_a_name_read_before_the_class_binds_it_is_read_outside(self):
+        found = analyze("class Config:\n    threshold = threshold\n    k = 1\n    j = k")
+        assert found.defs == {"Config"} and found.refs == {"threshold"}
+
+    def test_it_is_read_in_the_namespace_whatever_a_function_around_binds(self):
+        found = analyze("def g():\n    t = 1\n    class C:\n        t = t\n")
+        assert found.refs == {"t"}
+
+    def test_a_name_the_class_never_binds_is_found_in_the_function_around(self):
+        found = analyze("def g():\n    t = 1\n    class C:\n        u = t\n")
+        assert found.refs == set()
+
+    def test_an_augmented_assignment_reads_first(self):
+        assert analyze("class A:\n    n += 1").refs == {"n"}
+
+
+class TestAnnotations:
+    def test_the_annotation_of_a_local_is_not_evaluated(self):
+        found = analyze("def f():\n    x: T\n    y: U = v\n    return x, y")
+        assert found.defs == {"f"} and found.refs == {"v"}
+
+    def test_so_it_makes_no_cycle(self):
+        from jupyter_mcp_server.reactive import build
+
+        graph = build([(0, "c0", "def f():\n    x: T\n    return 1"), (1, "c1", "T = f")])
+        assert graph.cycles == [] and not graph.refused
+
+    def test_a_module_or_class_annotation_is_evaluated(self):
+        assert "T" in analyze("x: T = 1").refs
+        assert "T" in analyze("class A:\n    z: T = 1").refs
+
+
 class TestDeletes:
     def test_deleting_a_name_the_cell_did_not_bind_is_a_delete_and_a_read(self):
         found = analyze("del x")
@@ -172,6 +207,20 @@ class TestIPythonSyntax:
 
     def test_a_modulo_on_a_continuation_line_is_python(self):
         assert names("r = (a\n     % b)") == ({"r"}, {"a", "b"})
+
+    @pytest.mark.parametrize(
+        "source",
+        [
+            "%matplotlib inline\nr = (a\n     % b)",
+            "%matplotlib inline\nr = [a\n % b]",
+            "%matplotlib inline\nr = a \\\n % b",
+            "!pip list\ntry:\n    %time\nexcept E:\n    pass\nr = (a\n % b)",
+        ],
+    )
+    def test_a_modulo_continuing_an_expression_stays_beside_a_magic(self, source):
+        found = analyze(source)
+        assert found.error is None, found.error
+        assert found.defs == {"r"} and {"a", "b"} <= found.refs
 
     def test_top_level_await_parses(self):
         assert names("r = await f()") == ({"r"}, {"f"})
