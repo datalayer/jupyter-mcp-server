@@ -14,6 +14,7 @@ import nbformat
 from mcp.types import ImageContent
 
 from jupyter_mcp_server.hooks import HookEvent, HookRegistry
+from jupyter_mcp_server.reactive import analyze, digest_of, ledger
 from jupyter_mcp_server.tools._base import BaseTool, ServerMode
 from jupyter_mcp_server.utils import (
     KERNEL_TIMEOUT_GRACE_SECONDS,
@@ -42,6 +43,11 @@ from jupyter_mcp_server.utils import (
     write_notebook_file,
 )
 from jupyter_mcp_server.utils import absolutize_under_root
+from jupyter_mcp_server.tools.reactive_tool import (
+    failed,
+    notebook_and_kernel,
+    source_text,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -237,7 +243,48 @@ class ExecuteCellTool(BaseTool):
 
         logger.info(f"Wrote {len(outputs)} outputs to cell {cell_index} in {notebook_path}")
 
-    async def execute(
+    async def execute(self, mode: ServerMode, **arguments) -> list[str | ImageContent]:
+        """Run the cell (see :meth:`_run`), and write that it ran.
+
+        Every run of a cell passes here, whichever tool asked for it, so this
+        is where the reactive ledger learns which cell ran, with which source
+        and whether it ended well: that, and the order of the runs, is what
+        says later that an output is stale. Two dictionary writes; the
+        notebook is not read again and the kernel is not asked.
+        """
+        self._ran: tuple[str, str] | None = None
+        #: Whether the run raised, timed out or was refused; what the ledger
+        #: is told, and what a reactive run stops on.
+        self.broke = True
+        errors = ledger.watch_errors()
+        manager = arguments.get("notebook_manager")
+        # The notebook is named before the cell runs: another client may
+        # activate another one while it does. The kernel is read after, since
+        # a run that found it gone bound a new one.
+        notebook, _ = notebook_and_kernel(manager, arguments.get("notebook_name"))
+        try:
+            outputs = await self._run(mode, **arguments)
+            self.broke = bool(errors) or failed(outputs)
+            return outputs
+        finally:
+            if self._ran is not None:
+                _, kernel = notebook_and_kernel(manager, notebook)
+                cell_id, source = self._ran
+                digest = digest_of(source)
+                ledger.record(
+                    notebook,
+                    kernel,
+                    cell_id,
+                    digest,
+                    failed=self.broke,
+                    defs=analyze(source, digest).defs,
+                )
+
+    def _note_cell(self, cell_id, source, cell_index: int) -> None:
+        """Remember the cell about to run, for the ledger."""
+        self._ran = (str(cell_id or f"index:{cell_index}"), source_text(source))
+
+    async def _run(
         self,
         mode: ServerMode,
         sandbox_server_client=None,
@@ -370,6 +417,7 @@ class ExecuteCellTool(BaseTool):
                 else:
                     code_to_execute = cell_source.to_py()
 
+                self._note_cell(cell_id, code_to_execute, cell_index)
                 if not code_to_execute or not code_to_execute.strip():
                     return []
 
@@ -429,6 +477,7 @@ class ExecuteCellTool(BaseTool):
                     raise ValueError(f"Cell {cell_index} is not a code cell")
 
                 code_to_execute = cell.source
+                self._note_cell(cell.get("id"), code_to_execute, cell_index)
                 if not code_to_execute.strip():
                     return []
 
@@ -526,6 +575,7 @@ class ExecuteCellTool(BaseTool):
                     )
 
                 cell_source = str(notebook[cell_index].get("source", ""))
+                self._note_cell(notebook[cell_index].get("id"), cell_source, cell_index)
 
                 # Execution through the runtime's own /execute route: the
                 # runtime runs the cell and writes its outputs into the

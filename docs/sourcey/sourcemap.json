@@ -84,6 +84,36 @@
   "file": "jupyter_mcp_server/server.py",
   "how": "@mcp.tool"
  },
+ "reactive_graph": {
+  "kind": "tool",
+  "file": "jupyter_mcp_server/server.py",
+  "how": "@mcp.tool"
+ },
+ "reactive_plan": {
+  "kind": "tool",
+  "file": "jupyter_mcp_server/server.py",
+  "how": "@mcp.tool"
+ },
+ "reactive_remove_cell": {
+  "kind": "tool",
+  "file": "jupyter_mcp_server/server.py",
+  "how": "@mcp.tool"
+ },
+ "reactive_run_cell": {
+  "kind": "tool",
+  "file": "jupyter_mcp_server/server.py",
+  "how": "@mcp.tool"
+ },
+ "reactive_run_code": {
+  "kind": "tool",
+  "file": "jupyter_mcp_server/server.py",
+  "how": "@mcp.tool"
+ },
+ "reactive_run_stale": {
+  "kind": "tool",
+  "file": "jupyter_mcp_server/server.py",
+  "how": "@mcp.tool"
+ },
  "read_cell": {
   "kind": "tool",
   "file": "jupyter_mcp_server/server.py",

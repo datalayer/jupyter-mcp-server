@@ -20,7 +20,7 @@ the code.
 
 | File | Role |
 |---|---|
-| `mcp.json` | MCP server snapshot ([mcp-parser](https://www.npmjs.com/package/mcp-parser) format): 22 tools + 1 prompt |
+| `mcp.json` | MCP server snapshot ([mcp-parser](https://www.npmjs.com/package/mcp-parser) format): 30 tools + 1 prompt |
 | `sourcemap.json` | tool/prompt name → the file whose `@mcp.tool` / `@mcp.prompt` decorator registers it |
 | `config-fields.json` | `JupyterMCPConfig` pydantic fields (name, type, default, description) |
 | `index.md`, `configuration.md`, `tools/*.md`, `prompts/*.md` | generated pages, rendered from the three files above |

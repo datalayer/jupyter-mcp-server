@@ -1,0 +1,317 @@
+# Reactive cells
+
+Running a cell runs again the cells that depend on it, and the tools say which
+outputs are stale.
+
+A kernel keeps whatever the last run of each cell left in it. An agent changes
+the cell that loads the data and runs it; the cell that filters the data, the
+one that fits the model and the one that prints the score still show what they
+computed from the old data. Nothing errors. The notebook reads as a result and
+is three results from three different states.
+
+The `reactive` toolset is the answer to that. It reads, from the source of
+each code cell, the names the cell defines and the names it reads, and from
+those which cell depends on which. Then:
+
+- **`reactive_run_cell`** runs a cell, then every cell that reads what it
+  defines, in dependency order;
+- **`reactive_graph`**, `read_cell` and `read_notebook` say which outputs are
+  **stale**, and why;
+- **`reactive_run_stale`** runs the stale ones again.
+
+The cells are the notebook's own, addressed by `cell_index` or `cell_id` as
+every other tool addresses them. Nothing is installed in the kernel, the
+notebook's format does not change and nothing is written to its metadata.
+
+## An example
+
+A notebook with four code cells, after a markdown title at index 0:
+
+| Index | Source |
+|---|---|
+| 1 | `x = 1` |
+| 2 | `y = x + 1` |
+| 3 | `print(y)` |
+| 4 | `z = 5` |
+
+The agent asks what depends on what. Nothing has run on this kernel yet:
+
+```text
+reactive_graph()
+→ {"cells": [
+     {"cell_index": 1, "cell_id": "a1", "defs": ["x"], "refs": [],    "parents": [],  "children": [2], "status": "not_run"},
+     {"cell_index": 2, "cell_id": "b2", "defs": ["y"], "refs": ["x"], "parents": [1], "children": [3], "status": "not_run"},
+     {"cell_index": 3, "cell_id": "c3", "defs": [],    "refs": ["y"], "parents": [2], "children": [],  "status": "not_run"},
+     {"cell_index": 4, "cell_id": "d4", "defs": ["z"], "refs": [],    "parents": [],  "children": [],  "status": "not_run"}],
+   "conflicts": [], "cycles": [], "stale": [],
+   "counts": {"fresh": 0, "stale": 0, "failed": 0, "not_run": 4},
+   "message": "4 code cells: 0 fresh, 0 stale, 0 failed, 4 not run on this kernel."}
+```
+
+It runs the whole notebook, each cell after the cells it reads from:
+
+```text
+reactive_run_stale(include_not_run=true)
+→ {"ran": [{"cell_index": 1, "cell_id": "a1", "status": "ok", "outputs": []},
+           {"cell_index": 2, "cell_id": "b2", "status": "ok", "outputs": []},
+           {"cell_index": 3, "cell_id": "c3", "status": "ok", "outputs": ["2\n"]},
+           {"cell_index": 4, "cell_id": "d4", "status": "ok", "outputs": []}],
+   "stale": [], "message": "4 cells ran. No output is stale."}
+```
+
+Then `x` has to change. The agent gives the cell its new source and runs it;
+cells 2 and 3 run after it, and the answer says so. Cell 4 reads nothing of
+it and does not run:
+
+```text
+reactive_run_cell(cell_index=1, cell_source="x = 10")
+→ {"cell_index": 1, "cell_id": "a1", "status": "ok", "outputs": [],
+   "defs": ["x"], "refs": [],
+   "reactions": [{"cell_index": 2, "cell_id": "b2", "status": "ok", "outputs": []},
+                 {"cell_index": 3, "cell_id": "c3", "status": "ok", "outputs": ["11\n"]}],
+   "stale": [],
+   "message": "Cell 1 ran, then cells 2, 3 ran again after it."}
+```
+
+Had the cell been run with `execute_cell` instead, nothing would have followed
+it, and the next read would say what that left behind:
+
+```text
+read_cell(cell_index=3)
+→ ["=====Cell 3 | type: code | execution count: 3=====",
+   "print(y)",
+   "2\n",
+   "[STALE OUTPUT: It reads from cell 2, which is stale. Run it again with reactive_run_cell or execute_cell.]"]
+
+reactive_run_stale()
+→ {"ran": [{"cell_index": 2, …}, {"cell_index": 3, …, "outputs": ["11\n"]}],
+   "stale": [], "message": "2 cells ran. No output is stale."}
+```
+
+## The tools
+
+| Tool | What it does | Scopes |
+|---|---|---|
+| `reactive_run_cell` | Runs a cell, then the cells that read what it defines, each after the cells it reads from. `cell_source` writes a new source first; `react=false` runs the cell alone and leaves its readers stale. | `notebooks:write`, `code:execute` |
+| `reactive_run_code` | Inserts code as a new cell (`cell_index`, `-1` appends) and runs it the same way. The answer names the new cell. | `notebooks:write`, `code:execute` |
+| `reactive_run_stale` | Runs every stale or failed cell, in dependency order. `include_not_run=true` also runs the cells that have not run on this kernel: after a restart, the whole notebook. | `notebooks:write`, `code:execute` |
+| `reactive_plan` | The cells that would run after a cell, in order. Runs nothing. | `notebooks:read` |
+| `reactive_graph` | Every code cell: the names it defines and reads, the cells it reads from and that read from it, its status and the reason. Also the conflicts and the cycles. Runs nothing. | `notebooks:read` |
+| `reactive_remove_cell` | Deletes a code cell and lists the cells left reading a name nothing defines any more (`orphans`), which read as stale from then on. Runs nothing. | `notebooks:write` |
+
+Every tool takes `notebook_name`, and the tools that name a cell take
+`cell_index` or `cell_id`, on the terms of [Cell ids](/operations/cell-ids).
+The three that run cells take `timeout`, `stream` and `progress_interval` as
+`execute_cell` does; **`timeout` is for each cell** of the run, not for the
+run.
+
+### What a run answers
+
+| Field | What it is |
+|---|---|
+| `cell_index`, `cell_id` | The cell that was asked for |
+| `status` | `ok`, or `error` when the cell raised, timed out or was stopped |
+| `outputs` | Its outputs, in order: text as text; an image is named here and sent as an image content block beside the answer |
+| `defs`, `refs` | The names the cell defines and reads |
+| `reactions` | One entry for each cell that ran after it, in the order they ran: `cell_index`, `cell_id`, `status`, `outputs` |
+| `stale` | The cells whose output still does not hold when the run ended: `cell_index`, `cell_id`, `status` (`stale` or `failed`), `reason` |
+| `message` | What happened, in a sentence |
+
+`reactive_run_stale` answers `ran` (the same entries, for every cell it ran),
+`stale` and `message`.
+
+**A cell that fails stops the run.** The cells after it do not run on a
+half-made state: they are listed in `stale`, and the message says where the
+run stopped. A cell that fails itself runs nothing after it. Failed is what
+the run itself reports (an error output of the kernel, a timeout, a refused
+request), not what the cell printed.
+
+**One reactive run at a time on a notebook.** A run holds the notebook from
+the read its plan is made of to its last cell, so a second run asked for
+meanwhile waits and plans on what the first one left. People still edit the
+notebook while a run lasts: every cell, the first too, is looked up by its id
+just before it runs and is run where it is now, a cell removed meanwhile
+stops the run with a sentence, and `stale` is said of the notebook as it is
+when the run ends.
+
+Each cell of a run goes through the path `execute_cell` uses: its outputs are
+written to the notebook, the execution hooks fire for it, and it is recorded
+like any other run.
+
+### As a task
+
+`reactive_run_cell`, `reactive_run_code` and `reactive_run_stale` may be
+[tasks](/architecture/tasks): a client that speaks the Tasks extension gets a
+task id at once and the cells run without a request held open. Cancelling the
+task interrupts the cell that is running; the cells after it do not run.
+
+## The rules
+
+### One definition per name
+
+When two cells define `df`, which one a third cell reads depends on the order
+they happened to run in: there is no graph to follow. A run that would touch
+such a cell is refused before anything runs, in a sentence that names the
+name and the cells:
+
+```text
+Cell 4 defines `df`, which cell 1 also defines: in a reactive notebook one
+cell defines a name. Rename it in one of them, or start it with an underscore
+to keep it private to its cell.
+```
+
+`x += 1` defines `x`, so a counter incremented in another cell than the one
+that creates it is two definitions. `del x` in another cell than the one that
+defines `x` is refused the same way.
+
+The refusal is local. A conflict between two cells does not stop a run that
+touches neither of them, and `execute_cell` runs any cell, as before.
+`reactive_run_code` and `reactive_run_cell` with `cell_source` check the new
+source *before* writing it: a refused call leaves the notebook as it was.
+
+### No cycles
+
+Cells that read from each other have no order to run in:
+
+```text
+Cells 2 and 5 read from each other, so there is no order to run them in.
+Move the names they share into one cell.
+```
+
+`reactive_graph` lists both kinds under `conflicts` and `cycles`, and each
+cell they concern carries the sentence under `refused`.
+
+### Private names
+
+A name that starts with an underscore is private to its cell: it is never a
+definition and never a dependency. `_tmp`, `_i` and `_` can be reused in every
+cell. That is the way to keep a scratch name out of the graph.
+
+## What "stale" means
+
+Each code cell has one status:
+
+| Status | Meaning |
+|---|---|
+| `fresh` | It ran, with the source it has now, after every cell it reads from |
+| `stale` | Its source changed since it ran; or a cell it reads from ran after it; or a cell it reads from is stale, failed, or has not run; or a cell that defined a name it reads was removed with `reactive_remove_cell`; or the cell that defined a name it reads was run again with a source that no longer defines it |
+| `failed` | Its last run raised, timed out or was stopped |
+| `not_run` | It has not run on this kernel, as far as this server saw |
+
+Staleness goes all the way down: a cell that reads from a stale cell is stale.
+
+### The signal in the read tools
+
+`read_cell` and `read_notebook` say it without being asked, with one line and
+only when there is something to say:
+
+- `read_cell` adds a last entry to a stale or failed cell:
+  `[STALE OUTPUT: <reason> Run it again with reactive_run_cell or execute_cell.]`
+- `read_notebook` adds a last line naming the stale cells:
+  `Stale outputs: cells 2, 3. Each ran before a cell it reads from changed or ran again; reactive_graph says why, reactive_run_stale runs them again.`
+
+A cell that never ran is not called stale: it has no output that could
+mislead. A notebook no cell has run on, on this kernel, is read exactly as
+before.
+
+### Where the state lives
+
+**The graph is derived from the notebook at each call.** Nothing about it is
+stored: edit a cell with any tool, in JupyterLab or from another agent, and
+the next call sees the new source. The analysis of a cell is kept by the hash
+of its source, so a cell that did not change is not parsed again.
+
+**What ran is kept in the server's memory**, per notebook, for the kernel the
+notebook is bound to: for each cell, the hash of the source that ran and the
+order of the runs, and the names that source defines. Every run through this server is recorded, by
+`execute_cell` and `insert_execute_code_cell` as well as by the reactive
+tools, under the notebook the run started on. It describes the kernel's
+memory, so it is dropped when the kernel restarts (`restart_notebook`, for
+every notebook bound to that kernel), when another kernel is bound to the notebook
+and when the notebook is released (`unuse_notebook`); it is gone when the
+server stops. Cells then read as `not_run`, and
+`reactive_run_stale(include_not_run=true)` brings the notebook back in order.
+
+## How names are read
+
+From the syntax tree of each cell, with Python's scoping rules:
+
+| Source | Defines | Reads |
+|---|---|---|
+| `x = y` | `x` | `y` |
+| `a, (b, *c) = t` | `a`, `b`, `c` | `t` |
+| `x += 1` | `x` | |
+| `import numpy as np`, `import os.path` | `np`, `os` | |
+| `from m import a as b` | `b` | |
+| `def f(a, b=c): return a + d` | `f` | `c`, `d` |
+| `class A(B): v = w` | `A` | `B`, `w` |
+| `r = [i * k for i in xs]` | `r` | `xs`, `k` |
+| `f = lambda a: a + b` | `f` | `b` |
+| `def f():`<br/>`    global n; n = 1` | `f`, `n` | |
+| `for i in xs: t = i` | `i`, `t` | `xs` |
+| `with open(p) as fh: …` | `fh` | `open`, `p` |
+| `tmp = load(); out = tmp.sum(); del tmp` | `out` | `load` |
+| `print(y := z)` | `y` | `print`, `z` |
+
+A name bound inside a function, a lambda or a comprehension is local to it. A
+name a function reads and does not bind is a read of the cell, since the
+function finds it in the namespace when it is called. A builtin such as
+`print` is a dependency only when a cell defines that name. A class body
+looks a name up outside until it has bound it: `class Config: limit = limit`
+reads `limit`. The annotation of a function's local (`def f(): x: T`) is not
+evaluated by Python and reads nothing; a module or class annotation does.
+
+IPython's own syntax is stepped over: a `%magic` or `!command` line reads and
+defines nothing (a line that continues a Python expression, such as a `%`
+modulo inside brackets, stays Python), `files = !ls` defines `files`, and a cell that starts with a
+cell magic (`%%bash`, `%%sql`) is *opaque*: it runs, and nothing is known of
+its names.
+
+## Limits
+
+- **Names, not objects.** A cell that mutates another cell's object
+  (`df["a"] = …`, `items.append(…)`, `obj.attr = …`) reads that name and does
+  not define it: its readers are not run again after it. Assign the result to
+  a new name in the cell that makes the change.
+- **Python only.** The analysis parses Python. On another kernel every cell
+  that does not parse as Python is refused by the reactive tools.
+- **`from m import *`** defines names that cannot be read from the source;
+  they are not in the graph.
+- **`execute_code`** runs code that is not a cell: what it defines or changes
+  in the kernel is not seen.
+- **Runs outside this server** (a person running a cell in JupyterLab, another
+  MCP server on the same kernel) are not seen either.
+- **`delete_cell`** deletes without saying who read from the cell; use
+  `reactive_remove_cell` to have its readers marked stale.
+- **1,000 code cells** at most in a notebook. Past it the tools answer a
+  sentence rather than a graph: `This notebook has 1,204 code cells; the
+  reactive tools work on at most 1,000. Split the notebook, or run its cells
+  with execute_cell.`
+- **200,000 characters** at most in a cell. A larger cell is not analysed and
+  is refused like a cell that does not parse; the rest of the notebook is
+  served.
+- **Notebooks older than nbformat 4.5** have no cell ids: a cell is then
+  known by its index, and its state is lost when it moves.
+
+## Cost
+
+Built to add nothing to a run but the cells that have to run:
+
+- the analysis is a pure function of a cell's source, kept by its hash (4,096
+  kept); a notebook whose cells did not change costs one hash a cell;
+- the graph of a 1,000-cell notebook is built in a few milliseconds from kept
+  analyses;
+- a run executes only the cell and the cells downstream of it, one kernel
+  execution each. The kernel is never asked anything else: no introspection,
+  no helper installed;
+- recording a run is two dictionary writes;
+- `read_cell` and `read_notebook` look the notebook up in the run ledger
+  first, and read nothing more for a notebook no cell ran on.
+
+## Turning it on
+
+The tools are served by every transport of this server (stdio, streamable
+HTTP, the Jupyter extension) beside the notebook tools. Where a host serves
+toolsets by URL (see [Extensions](/architecture/extensions)), `reactive` is
+opt-in: `/mcp?reactive` adds it to the notebook tools, `/mcp?only=reactive`
+serves it alone, and a client that says nothing does not get it.

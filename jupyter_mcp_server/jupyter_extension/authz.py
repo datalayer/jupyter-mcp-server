@@ -83,6 +83,14 @@ TOOL_REQUIREMENTS: dict[str, Requirement] = {
     "move_cell": _WRITE_CONTENTS,
     "execute_cell": _EXECUTE_IN_NOTEBOOK,
     "insert_execute_code_cell": _EXECUTE_IN_NOTEBOOK,
+    # The reactive tools: a run is one or more execute_cell, the graph is read
+    # from the cells' sources, and removing a cell is delete_cell.
+    "reactive_run_cell": _EXECUTE_IN_NOTEBOOK,
+    "reactive_run_code": _EXECUTE_IN_NOTEBOOK,
+    "reactive_run_stale": _EXECUTE_IN_NOTEBOOK,
+    "reactive_plan": _READ_CONTENTS,
+    "reactive_graph": _READ_CONTENTS,
+    "reactive_remove_cell": _WRITE_CONTENTS,
     # Starts a kernel when no kernel_id is given, hence kernels:write.
     "execute_code": Requirement((("kernels", "execute"), ("kernels", "write")), (SCOPE_EXECUTE,)),
     # Connecting a notebook starts or binds a kernel and creates a session.

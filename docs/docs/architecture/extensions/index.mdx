@@ -240,7 +240,7 @@ the others are still collected, and the failure is logged.
 
 ## The server's own tools are an extension
 
-The eighteen tools in `server.py` are written as they always were, with
+The tools in `server.py` are written as they always were, with
 `@mcp.tool` decorators on ordinary functions. What changed is that they are
 also **offered** — by a built-in extension that reads them back off the server
 the decorators registered them on:
@@ -254,8 +254,12 @@ SCAFFOLD_TOOLS: tuple[str, ...] = tuple(mcp._tool_manager._tools)
 # jupyter_mcp_server/core_tools.py
 class CoreToolsExtension(McpExtension):
     def toolsets(self):
-        # "notebooks", or "notebooks-yjs" on a server set to Yjs
-        return (Toolset(name=core_toolset(), description="Read, edit and run notebooks…"),)
+        # "notebooks", or "notebooks-yjs" on a server set to Yjs, and the
+        # opt-in "reactive" for the reactive_* tools
+        return (
+            Toolset(name=core_toolset(), description="Read, edit and run notebooks…"),
+            Toolset(name="reactive", description="Run a notebook's cells reactively…", default=False),
+        )
 
     def tools(self):
         # lifted once, from SCAFFOLD_TOOLS, as ToolSpec values
@@ -287,9 +291,14 @@ def tool_extensions(self):
 **A host can build a server that has them.** A server built from contributions
 alone would carry every extension's tools and none of the notebook ones — the
 notebook tools missing from the notebook server. `/mcp?only=notebooks` is
-those eighteen and nothing else. The toolset is named for how the shared
+the notebook tools and nothing else. The toolset is named for how the shared
 notebooks are opened: `notebooks`, or `notebooks-yjs` on a server started
 with `--notebook-toolset notebooks-yjs`.
+
+The `reactive_*` tools are lifted into a toolset of their own, `reactive`,
+which is opt-in: `/mcp?reactive` adds them, and a client that says nothing
+does not read their descriptions. See
+[Reactive cells](/operations/reactive-cells).
 
 ### A built server is not only its tools
 

@@ -86,6 +86,30 @@
     {
       "name": "execute_code",
       "description": "Execute arbitrary code directly in the kernel"
+    },
+    {
+      "name": "reactive_run_cell",
+      "description": "Run a cell, then every cell that reads what it defines, in dependency order"
+    },
+    {
+      "name": "reactive_run_code",
+      "description": "Insert code as a new cell and run it reactively"
+    },
+    {
+      "name": "reactive_run_stale",
+      "description": "Run again every cell whose output is stale"
+    },
+    {
+      "name": "reactive_plan",
+      "description": "List the cells that would run after a cell, without running anything"
+    },
+    {
+      "name": "reactive_graph",
+      "description": "Show the notebook's dependency graph and which outputs are stale"
+    },
+    {
+      "name": "reactive_remove_cell",
+      "description": "Delete a code cell and list the cells left without a definition"
     }
   ],
   "user_config": {
