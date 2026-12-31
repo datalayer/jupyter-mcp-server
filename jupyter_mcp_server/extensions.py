@@ -25,6 +25,11 @@ server, and what this module used to do by hand:
   URL (``/mcp?sandboxes``). An extension whose toolset nobody asked for is not
   registered at all.
 
+* **MCP extensions.** What goes beyond the core protocol is a reactor
+  extension the host loads. This server loads Tasks
+  (``io.modelcontextprotocol/tasks``), so a tool declared with ``task=`` may
+  outlive the request that called it; the others are loaded by being named.
+
 What stays here is what is *Jupyter's*: making a code sandbox, intercepting
 ``execute_code``, and declaring capabilities.
 
@@ -55,12 +60,14 @@ from collections.abc import Iterator, Sequence
 from importlib import metadata
 from typing import Any
 
+from reactor import ReactorExtension
 from reactor_mcp_server import (
     ENTRY_POINT_GROUP,
     McpExtension,
     McpHost,
     ToolSpec,
 )
+from reactor_mcp_server.extensions import tasks
 
 logger = logging.getLogger(__name__)
 
@@ -137,9 +144,10 @@ def _declared_extension_class(published: Any) -> type | None:
     """The extension class an entry point's object promises, without building it.
 
     A class is its own answer; a factory function answers with its return
-    annotation. ``None`` when neither says, and the only way to know is to
-    call it: a factory annotated ``Any``, or with the base class every
-    extension has, has not said which kind it returns.
+    annotation: a plugin class, or a reactor extension grouping plugins, which
+    is never this server's own kind. ``None`` when neither says, and the only
+    way to know is to call it: a factory annotated ``Any``, or with the base
+    class every extension has, has not said which kind it returns.
     """
     if isinstance(published, type):
         return published
@@ -149,20 +157,24 @@ def _declared_extension_class(published: Any) -> type | None:
         return None
     if (
         isinstance(returned, type)
-        and issubclass(returned, McpExtension)
+        and issubclass(returned, (McpExtension, ReactorExtension))
         and returned is not McpExtension
     ):
         return returned
     return None
 
 
-def _installed_extensions(named: Sequence[str]) -> Iterator[McpExtension]:
+def _installed_extensions(
+    named: Sequence[str],
+) -> Iterator[McpExtension | ReactorExtension]:
     """The extensions this server registers, of the ones installed.
 
-    With ``named``, exactly those entry points, whatever their class. Without,
-    the :class:`JupyterMCPExtension` ones: an extension that says it is
-    another kind is passed over before it is built, since building one can
-    reach for a backend this server does not have.
+    With ``named``, exactly those entry points, whatever they are: a plugin,
+    or a reactor extension grouping several (the MCP extensions of
+    ``reactor_mcp_server`` are published that way). Without, the
+    :class:`JupyterMCPExtension` ones: an extension that says it is another
+    kind is passed over before it is built, since building one can reach for
+    a backend this server does not have.
 
     Read in one pass over the group, sorted by entry-point name so two runs on
     two machines build the same server. One extension failing to load costs
@@ -189,7 +201,7 @@ def _installed_extensions(named: Sequence[str]) -> Iterator[McpExtension]:
         except Exception:  # noqa: BLE001 - one plugin never breaks the rest
             logger.exception("Extension '%s' could not be loaded", entry_point.name)
             continue
-        if not isinstance(extension, McpExtension):
+        if not isinstance(extension, (McpExtension, ReactorExtension)):
             logger.error(
                 "Extension '%s' is not an McpExtension: %r", entry_point.name, extension
             )
@@ -204,16 +216,17 @@ def _installed_extensions(named: Sequence[str]) -> Iterator[McpExtension]:
         yield extension
 
 
-def _scoped_server(name: str, instructions: str | None) -> Any:
+def _scoped_server(name: str, instructions: str | None, extensions: Sequence[Any]) -> Any:
     """Build each toolset's server as a
-    :class:`~jupyter_mcp_server.server.ScopedMCPServer`, never a plain one.
+    :class:`~jupyter_mcp_server.server.ScopedMCPServer`, never a plain one,
+    with the MCP extensions the host speaks.
 
     Imported here, not at the top: the server module reads this module's
     manager while it is being imported.
     """
     from jupyter_mcp_server.server import scoped_server
 
-    return scoped_server(name, instructions)
+    return scoped_server(name, instructions, extensions)
 
 
 class ExtensionManager:
@@ -239,6 +252,13 @@ class ExtensionManager:
                 f"another server_factory ({host.server_factory!r})"
             )
         self._host = host
+        # Tasks, on every server this host builds and on the module server:
+        # the long tools are declared with `task=`, and a host that does not
+        # load the extension refuses to build a server with such a tool.
+        # Adding it twice adds it once, so a host that came with it keeps its
+        # own settings.
+        host.add(tasks.extension())
+        self._tasks: tasks.TasksProtocol | None = None
         self._extensions: dict[str, McpExtension] = {}
         self._started = False
         self._discovered = False
@@ -250,7 +270,22 @@ class ExtensionManager:
         """The MCP host. What a caller reaches for to build a server."""
         return self._host
 
-    def register(self, extension: McpExtension) -> None:
+    @property
+    def tasks_protocol(self) -> tasks.TasksProtocol:
+        """The Tasks extension of this host: its settings, and where its
+        tasks are kept (:meth:`~reactor_mcp_server.extensions.tasks.TasksProtocol.store`).
+
+        Read once and kept: the host has one.
+        """
+        if self._tasks is None:
+            self._tasks = next(
+                protocol
+                for protocol in self._host.protocol_extensions()
+                if isinstance(protocol, tasks.TasksProtocol)
+            )
+        return self._tasks
+
+    def register(self, extension: McpExtension | ReactorExtension) -> None:
         """Register one extension with the platform.
 
         Any :class:`~reactor_mcp_server.McpExtension` is welcome, not only a
@@ -260,6 +295,14 @@ class ExtensionManager:
         asked for it. The three Jupyter hooks are asked for by name below, so
         an extension that has none simply has none.
         """
+        if isinstance(extension, ReactorExtension):
+            # A group of plugins, registered under the group's name: each
+            # plugin is one of this server's extensions, by its own name.
+            self._host.add(extension)
+            for manifest, plugin in extension.plugins:
+                self._extensions[manifest.name] = plugin
+            self._tools_registered = False
+            return
         if not isinstance(extension, McpExtension):
             raise TypeError(
                 f"{extension!r} is not an McpExtension; an extension declares "
@@ -383,7 +426,26 @@ class ExtensionManager:
             return
         self.discover()
         self._tools_registered = True
+        # The tools this server serves as tasks were fixed when it was made
+        # (`ScopedMCPServer.task_tools`). A server the host builds honours
+        # every `task=`; on this one, a tool that is only ever a task and is
+        # not among them is refused, not served as a plain call.
+        as_tasks = getattr(mcp, "task_tools", {})
         for spec in self._host.offered_tools():
+            if spec.task and spec.name not in as_tasks:
+                if spec.task == "required":
+                    logger.error(
+                        "Tool '%s' is only ever a task and this server was not made "
+                        "with it: it is not registered. Serve it from a server the "
+                        "host builds (ExtensionManager.host.build())",
+                        spec.name,
+                    )
+                    continue
+                logger.warning(
+                    "Tool '%s' may be a task and this server was not made with it: "
+                    "it is served as a plain call",
+                    spec.name,
+                )
             try:
                 # Off first, on second. The SDK keeps the tool that was
                 # registered first and warns, so a name already on the server

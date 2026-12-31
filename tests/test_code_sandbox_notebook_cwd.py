@@ -15,6 +15,7 @@ from unittest.mock import patch
 
 import pytest
 
+from jupyter_mcp_server import server
 from jupyter_mcp_server.config import reset_config, set_config
 from jupyter_mcp_server.notebook_manager import NotebookManager
 from jupyter_mcp_server.tools._base import ServerMode
@@ -87,9 +88,15 @@ def clean_config():
     reset_config()
 
 
-def test_the_factory_forwards_the_notebook_path(recorded_sandbox_kwargs):
+def test_the_factory_forwards_the_notebook_path(monkeypatch, recorded_sandbox_kwargs):
     from jupyter_mcp_server import utils
 
+    # A context that holds no connection: the real one asks SANDBOX_URL for a
+    # cookie and a session, and waits for a host that does not exist.
+    monkeypatch.setattr(
+        "jupyter_mcp_server.server_context.ServerContext.get_instance",
+        staticmethod(lambda: SimpleNamespace(code_sandbox_auth_headers={})),
+    )
     config = set_config(code_sandbox_url=SANDBOX_URL)
     utils.create_code_sandbox(config, logging.getLogger("test"), path=NB_PATH)
 
@@ -130,8 +137,6 @@ def test_a_replacement_kernel_starts_in_the_current_notebooks_directory(
     monkeypatch, recorded_sandbox_kwargs
 ):
     """The deferred path: the first execution, and every culled-kernel replacement."""
-    from jupyter_mcp_server import server
-
     set_config(code_sandbox_url=SANDBOX_URL)
     monkeypatch.setattr(
         "jupyter_mcp_server.server_context.ServerContext.get_instance",

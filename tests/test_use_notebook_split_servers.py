@@ -24,7 +24,7 @@ from jupyter_mcp_server import sandbox_client
 from jupyter_mcp_server.tools._base import ServerMode
 from jupyter_mcp_server.tools.use_notebook_tool import UseNotebookTool
 
-from .conftest import JUPYTER_TOKEN, _find_free_port, _start_server
+from .conftest import JUPYTER_TEST_OPTIONS, JUPYTER_TOKEN, _find_free_port, _start_server
 
 DOCUMENT_URL = "http://localhost:9999"
 DOCUMENT_TOKEN = "document-token"
@@ -265,9 +265,9 @@ def document_server(document_root):
             "--ServerApp.root_dir",
             str(document_root),
             "--no-browser",
+            *JUPYTER_TEST_OPTIONS,
         ],
         readiness_endpoint="/api",
-        max_retries=10,
     )
 
 

@@ -25,7 +25,7 @@ names stay, and this reads what they registered.
 
 The same is true of everything else the module-level server holds — its
 resources, its prompt, the request handlers for `resources/subscribe`,
-`logging/setLevel` and the task methods, and the management routes — but none
+`logging/setLevel`, and the management routes — but none
 of that is a contribution and some of it could not be one. A built server is
 *furnished* with them instead, on `on_server`, which is the hook for what a
 tool list cannot express. Leaving them out is worse than losing the tools:
@@ -44,6 +44,20 @@ from reactor import PluginCompatibility, PluginManifest
 from reactor_mcp_server import McpExtension, ToolSpec, Toolset
 
 logger = logging.getLogger(__name__)
+
+#: The tools whose call may outlive the request that made it, and how:
+#: ``"optional"`` gives a task to a client that speaks tasks and the plain
+#: call to any other. The tools that run code: a cell can take ten minutes,
+#: and a client should not have to hold a connection open for them.
+#:
+#: Said by name, in one place, because the tools are registered by a
+#: decorator on a server that is made before them: the module server and
+#: every server a host builds read this.
+TASK_TOOLS: dict[str, str] = {
+    "execute_cell": "optional",
+    "execute_code": "optional",
+    "insert_execute_code_cell": "optional",
+}
 
 
 def core_toolset() -> str:
@@ -155,6 +169,7 @@ class CoreToolsExtension(McpExtension):
                     title=tool.title or "",
                     annotations=tool.annotations,
                     toolset=toolset,
+                    task=TASK_TOOLS.get(name),
                 )
             )
         return specs
@@ -196,11 +211,14 @@ def furnish(target: Any, source: Any) -> None:
     try:
         handlers = target._lowlevel_server._request_handlers
         for method, entry in source._lowlevel_server._request_handlers.items():
-            handlers.setdefault(method, entry)
+            # Not `tasks/*`: a built server speaks tasks through the
+            # extension it was made with, and its own tools' modes.
+            if not method.startswith("tasks/"):
+                handlers.setdefault(method, entry)
     except Exception:  # noqa: BLE001
         logger.exception(
             "The built server serves none of this server's extra methods; "
-            "subscriptions and tasks will be missing from what it advertises"
+            "subscriptions will be missing from what it advertises"
         )
 
     try:

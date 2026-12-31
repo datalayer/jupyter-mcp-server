@@ -12,6 +12,58 @@ only. Upgrade with `pip install -U "jupyter-mcp-server>=2"`.
 
 :::
 
+## Next release
+
+**Tasks are the MCP Tasks extension, served by `reactor_mcp_server`.** The
+server's own task code is removed: `execute_cell`, `insert_execute_code_cell`
+and `execute_code` are declared as tools that may be tasks, and
+`reactor_mcp_server.extensions.tasks` serves them, on the module server and
+on every server a host builds. See [Tasks](/architecture/tasks).
+
+What changes for a client:
+
+| | Before | Now |
+| --- | --- | --- |
+| Identifier | `io.datalayer/tasks` | `io.modelcontextprotocol/tasks`; the old one is not advertised |
+| Which tools | any tool, when the request carried `task` | the three tools that run code; another tool refuses a `task` object |
+| Protocol revision 2026-07-28 | the `task` object | the client declares the extension and the server answers `resultType: "task"`; `tasks/get` carries the result, `tasks/update` answers input requests |
+| Specification 2025-11-25 | the `task` object | unchanged, and `tools/list` now says which tools take one (`execution.taskSupport`) |
+| `tasks/result` on a running task | refused | waits for the end of the task, two minutes at most |
+| A cancelled cell that stopped in time | `cancelled`, with what it printed | `completed`, with its whole output, the interrupt included |
+| A tool that raised | `failed` | `completed`, with the `isError` result the plain call answers |
+| `notifications/tasks/status` | sent | not sent: status is read with `tasks/get` or `tasks/result` |
+| Tasks of one caller | unbounded | 1000; ended tasks are dropped oldest first |
+
+What changes for a deployment:
+
+- `jupyter_mcp_server.tasks` is gone, with `TasksExtension`, `TaskStore`,
+  `register_interrupt` and `record_output`. A tool reads
+  `reactor_mcp_server.extensions.tasks.current_task()` and calls
+  `on_cancel(...)` and `partial(...)` on it.
+- `JUPYTER_MCP_TASK_STORE_CLASS` is no longer read. A store is contributed at
+  `reactor_mcp_server.extensions.tasks.TASK_STORES` by an extension, and
+  implements that module's `TaskStore` (a record's owner is a `Principal`;
+  `wait` is new).
+- `jupyter_mcp_server.server.scoped_server` takes `(name, instructions,
+  extensions)`: a built server is made with the MCP extensions its host
+  speaks.
+- A reactor extension grouping several plugins (the MCP extensions of
+  `reactor_mcp_server`: `mcp-events`, `mcp-skills`, `mcp-apps`,
+  `mcp-authorization`, `mcp-discovery`) is loaded when
+  `JUPYTER_MCP_EXTENSIONS` names it.
+
+**A long execution no longer waits for a timer.** The loops that wait for a
+cell slept up to one second between two looks at it; they are now woken by
+the end of the execution. `execute_cell`, `insert_execute_code_cell` and
+`execute_code` answer up to a second sooner, and a cancelled cell hands back
+its output as soon as the kernel stops it. The interrupt of `tasks/cancel` is
+sent from a thread, so the server serves other callers while the kernel
+answers it.
+
+**Requirements.** `reactor_mcp_server>=1.5.14`, `datalayer-reactor>=1.5.14`
+and `mcp>=2.4.1,<3`. Python 3.11 or later, as before: `mcp` 2.4 no longer
+supports Python 3.10.
+
 ## Jupyter MCP Server 2.3.12
 
 **New tool: `download_file` returns a file's contents.** An agent that found a
