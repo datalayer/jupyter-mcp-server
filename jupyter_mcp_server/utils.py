@@ -168,7 +168,9 @@ def resolve_notebook_path(notebook_manager=None, notebook_name: str | None = Non
         return get_current_notebook_context(notebook_manager)
 
     if notebook_manager is None or notebook_name not in notebook_manager:
-        raise ValueError(f"Notebook '{notebook_name}' is not connected.")
+        from .notebook_manager import NoNotebookInUse  # noqa: PLC0415
+
+        raise NoNotebookInUse(notebook_name)
 
     return notebook_manager.get_notebook_path(notebook_name), notebook_manager.get_code_sandbox_id(
         notebook_name
@@ -206,7 +208,9 @@ def resolve_notebook_connection(notebook_manager, notebook_name: str | None = No
         return notebook_manager.get_current_connection()
 
     if notebook_name not in notebook_manager:
-        raise ValueError(f"Notebook '{notebook_name}' is not connected.")
+        from .notebook_manager import NoNotebookInUse  # noqa: PLC0415
+
+        raise NoNotebookInUse(notebook_name)
 
     return notebook_manager.get_notebook_connection(notebook_name)
 

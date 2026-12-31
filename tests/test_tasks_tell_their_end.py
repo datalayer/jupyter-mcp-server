@@ -205,7 +205,9 @@ async def test_over_http_the_standalone_server_tells_the_end_of_a_real_run(
         task_id = await session.call_as_task("execute_code", {"code": "print(6 * 7)"})
         stream = session.listen(task_id)
         assert (await hears.next(ACKNOWLEDGED))["notifications"] == {"taskIds": [task_id]}
-        ended = await asyncio.wait_for(hears.the_end_of(task_id, TOLD), 60)
+        # The end is given the minute it is waited for: each notification
+        # was given five seconds, less than a slow machine starts a kernel in.
+        ended = await asyncio.wait_for(hears.the_end_of(task_id, TOLD, within=60), 60)
         closed = await asyncio.wait_for(stream, 5)
     assert ended["status"] == "completed", ended
     assert "42" in text_of(ended["result"])

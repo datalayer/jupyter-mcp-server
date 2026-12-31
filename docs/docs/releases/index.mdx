@@ -30,6 +30,26 @@ the Tasks extension (`TASK_GUARDS`), asked on the record the extension has
 read. `tasks/get`, `tasks/result`, `tasks/update` and `tasks/cancel` used to
 read the task a second time for it, and `tasks/list` each of its tasks.
 
+**The reactive tools say what to do on a first call.** Called before a
+notebook is used, the six [reactive](/operations/reactive-cells) tools
+answered `quote_from_bytes() expected bytes`: with no notebook in use and no
+document configured, the server connected to a document with no path. They
+now answer `No notebook is in use. Call use_notebook with the path of a
+notebook first, then call this tool again.`, and a `notebook_name` that is not
+in use is told the same way, before anything is read. So is every other cell
+tool of a standalone server with no notebook in use. An empty notebook, a
+cell index past the last cell, a call that names no cell and empty code each
+get a sentence that says what to do. A notebook whose metadata names another
+language than Python is refused by the reactive tools, which used to read its
+source as Python and answer a graph that was wrong.
+
+**A reactive call reads the notebook once before it runs.** The cell is found,
+by id or by index, in the cells the call reads to plan the run:
+`reactive_run_cell` read the notebook up to three times before its first
+execution, `reactive_plan` and `reactive_remove_cell` twice. A run also stays
+on the notebook it started on when another client changes the current
+notebook meanwhile.
+
 **Requirements.** `reactor_mcp_server>=1.5.15`, `datalayer-reactor>=1.5.15`.
 
 ## Jupyter MCP Server 2.3.14

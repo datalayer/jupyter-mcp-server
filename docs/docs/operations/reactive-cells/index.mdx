@@ -105,6 +105,32 @@ The three that run cells take `timeout`, `stream` and `progress_interval` as
 `execute_cell` does; **`timeout` is for each cell** of the run, not for the
 run.
 
+### Before the first run
+
+The tools work on a notebook in use: the one `notebook_name` names, or the
+current one. A call that cannot work is answered a sentence that says what
+to do, and nothing is read, written or run:
+
+| The call | What it is answered |
+|---|---|
+| No notebook is in use | `No notebook is in use. Call use_notebook with the path of a notebook first, then call this tool again.` |
+| `notebook_name` names no notebook in use | `Notebook 'analysis' is not connected. Call use_notebook with that name and the path of the notebook first; list_notebooks shows the notebooks in use.` |
+| The notebook has no cell | `Cell index 0 is out of range: the notebook has no cell yet. Add one with reactive_run_code.` |
+| `cell_index` is past the last cell | `Cell index 7 is out of range: the notebook has 2 cells, 0 to 1.` |
+| `cell_id` is not in the notebook | `No cell 'a1b2' in this notebook. It was deleted, or it belongs to another notebook. reactive_graph lists the id of every code cell.` It is never the cell at the `cell_index` that came with it. |
+| The cell is a markdown cell | `Cell 0 is a markdown cell: only code cells run, and only they are in the graph.` |
+| The notebook says it is not Python | `Reactive cells read Python source, and this notebook says it is written in r: what its cells define and read cannot be known. Run its cells with execute_cell.` |
+| `reactive_run_code` with empty code | `The code is empty: there is nothing to insert or to run.` |
+
+`reactive_run_stale` on a notebook with no code cell runs nothing and says
+so; on a notebook no cell ran on, it says that `include_not_run` runs them.
+A notebook needs no started kernel: where a kernel is started by the first
+execution, the first reactive run starts it as `execute_cell` does.
+
+The notebook is settled once for a call. A run of several cells stays on the
+notebook it started on when another client makes another notebook the
+current one meanwhile.
+
 ### What a run answers
 
 | Field | What it is |
@@ -273,8 +299,11 @@ its names.
   (`df["a"] = …`, `items.append(…)`, `obj.attr = …`) reads that name and does
   not define it: its readers are not run again after it. Assign the result to
   a new name in the cell that makes the change.
-- **Python only.** The analysis parses Python. On another kernel every cell
-  that does not parse as Python is refused by the reactive tools.
+- **Python only.** The analysis parses Python. A notebook whose metadata
+  names another language (`language_info.name`, or `kernelspec.language`) is
+  refused by every reactive tool; a notebook that names none is read as
+  Python, and a cell of it that does not parse as Python is refused. The
+  kernel is not asked its language.
 - **`from m import *`** defines names that cannot be read from the source;
   they are not in the graph.
 - **`execute_code`** runs code that is not a cell: what it defines or changes
@@ -301,6 +330,11 @@ Built to add nothing to a run but the cells that have to run:
   kept); a notebook whose cells did not change costs one hash a cell;
 - the graph of a 1,000-cell notebook is built in a few milliseconds from kept
   analyses;
+- a call reads the notebook once to find its cell, by id or by index, check
+  it and plan the run; a run reads it once more when it ends, to say what is
+  stale. The checks made before a run read nothing else: whether a notebook
+  is in use is asked of the server's memory, and the notebook's language
+  comes with its cells;
 - a run executes only the cell and the cells downstream of it, one kernel
   execution each. The kernel is never asked anything else: no introspection,
   no helper installed;
