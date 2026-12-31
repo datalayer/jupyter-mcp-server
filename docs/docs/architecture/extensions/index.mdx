@@ -118,6 +118,12 @@ The names are entry-point names, separated by commas. A value that is set is
 the whole list: an installed `JupyterMCPExtension` it does not name is left
 out too.
 
+The MCP extensions of `reactor_mcp_server` are on the same group, each a
+reactor extension grouping its plugins: `mcp-events`, `mcp-skills`,
+`mcp-apps`, `mcp-authorization` and `mcp-discovery` are loaded when the
+variable names them. Tasks (`mcp-tasks`) is always loaded: the tools that run
+code are declared as [tasks](/architecture/tasks).
+
 An extension that is passed over is not built. The server reads what the entry
 point says it is — the class itself, or the return annotation of a factory
 function — and only calls a factory that does not say.
@@ -234,7 +240,7 @@ the others are still collected, and the failure is logged.
 
 ## The server's own tools are an extension
 
-The eighteen tools in `server.py` are written as they always were, with
+The tools in `server.py` are written as they always were, with
 `@mcp.tool` decorators on ordinary functions. What changed is that they are
 also **offered** — by a built-in extension that reads them back off the server
 the decorators registered them on:
@@ -248,8 +254,12 @@ SCAFFOLD_TOOLS: tuple[str, ...] = tuple(mcp._tool_manager._tools)
 # jupyter_mcp_server/core_tools.py
 class CoreToolsExtension(McpExtension):
     def toolsets(self):
-        # "notebooks", or "notebooks-yjs" on a server set to Yjs
-        return (Toolset(name=core_toolset(), description="Read, edit and run notebooks…"),)
+        # "notebooks", or "notebooks-yjs" on a server set to Yjs, and the
+        # opt-in "reactive" for the reactive_* tools
+        return (
+            Toolset(name=core_toolset(), description="Read, edit and run notebooks…"),
+            Toolset(name="reactive", description="Run a notebook's cells reactively…", default=False),
+        )
 
     def tools(self):
         # lifted once, from SCAFFOLD_TOOLS, as ToolSpec values
@@ -281,17 +291,22 @@ def tool_extensions(self):
 **A host can build a server that has them.** A server built from contributions
 alone would carry every extension's tools and none of the notebook ones — the
 notebook tools missing from the notebook server. `/mcp?only=notebooks` is
-those eighteen and nothing else. The toolset is named for how the shared
+the notebook tools and nothing else. The toolset is named for how the shared
 notebooks are opened: `notebooks`, or `notebooks-yjs` on a server started
 with `--notebook-toolset notebooks-yjs`.
+
+The `reactive_*` tools are lifted into a toolset of their own, `reactive`,
+which is opt-in: `/mcp?reactive` adds them, and a client that says nothing
+does not read their descriptions. See
+[Reactive cells](/operations/reactive-cells).
 
 ### A built server is not only its tools
 
 Everything else the module-level server holds is registered on it at import
 too: the `capabilities://` resource, the notebook resource templates, the
-`jupyter_cite` prompt, the request handlers for `resources/subscribe`,
-`logging/setLevel` and the task methods, and the management routes. None of it
-is a contribution and some of it could not be one.
+`jupyter_cite` prompt, the request handlers for `resources/subscribe` and
+`logging/setLevel`, and the management routes. None of it is a contribution
+and some of it could not be one.
 
 So a built server is **furnished** with them, on `on_server` — the hook for
 what a tool list cannot express:
@@ -314,7 +329,7 @@ flowchart LR
     t["18 @mcp.tool tools"]
     r["capabilities:// · notebook templates"]
     p["jupyter_cite prompt"]
-    h["resources/subscribe · logging/setLevel · tasks/*"]
+    h["resources/subscribe · logging/setLevel"]
     routes["/api/connect · /api/stop · /api/healthz"]
   end
   t -->|"lifted as ToolSpecs"| contributions["mcp.tools"]
@@ -332,7 +347,9 @@ platform: manifests, compatibility, activation events, enablement and disposal
 are all its. What this class adds is the three hooks that are about *this*
 server rather than about MCP.
 
-Its host builds every server as a `ScopedMCPServer`. Each built server checks
+Its host loads the Tasks extension and builds every server as a
+`ScopedMCPServer`, made with the MCP extensions the host speaks. Each built
+server checks
 the caller's delegated scopes on tools, resources and prompts, and publishes
 the caller's identity, exactly as the module server does. Passing a host with
 another `server_factory` raises `ValueError`, and `CoreToolsExtension` refuses

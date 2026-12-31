@@ -1,13 +1,13 @@
 ---
 title: "Overview"
-description: "MCP reference for Jupyter MCP Server: 24 tools and 1 prompt, generated from a live protocol snapshot of the server."
+description: "MCP reference for Jupyter MCP Server: 30 tools and 1 prompt, generated from a live protocol snapshot of the server."
 ---
 
 # Jupyter MCP Server — MCP reference
 
 [Jupyter MCP Server](https://github.com/datalayer/jupyter-mcp-server) is a [Model Context Protocol](https://modelcontextprotocol.io) server that lets AI agents operate Jupyter notebooks: managing notebooks and cells, executing code on live kernels, and provisioning code sandboxes.
 
-This reference documents the server's complete MCP surface — **24 tools** and **1 prompt** (protocol revision `2025-11-25`) — captured from a running server built from [this repository](https://github.com/datalayer/jupyter-mcp-server/tree/main). Each page shows the exact schema the server advertises plus a link to the decorator that registers it. The [MCP Reference tab](/mcp/reference/) renders the same snapshot as a single interactive page, and [Configuration](/mcp/configuration/) covers every runtime setting and both transports.
+This reference documents the server's complete MCP surface — **30 tools** and **1 prompt** (protocol revision `2025-11-25`) — captured from a running server built from [this repository](https://github.com/datalayer/jupyter-mcp-server/tree/main). Each page shows the exact schema the server advertises plus a link to the decorator that registers it. The [MCP Reference tab](/mcp/reference/) renders the same snapshot as a single interactive page, and [Configuration](/mcp/configuration/) covers every runtime setting and both transports.
 
 ## Connection & server
 
@@ -48,6 +48,19 @@ This reference documents the server's complete MCP surface — **24 tools** and 
 | [`execute_cell`](/mcp/tools/execute-cell/) | Execute a cell from the currently activated notebook with timeout and return it's outputs |
 | [`insert_execute_code_cell`](/mcp/tools/insert-execute-code-cell/) | Insert a cell at specified index from the currently activated notebook and then execute it with timeout and return it's outputs |
 | [`execute_code`](/mcp/tools/execute-code/) | Execute code directly in a kernel (not saved to notebook). |
+
+## Reactive cells
+
+Running a cell runs again the cells that read what it defines, and the tools say which outputs are stale. The rules, what stale means and an example are in [Reactive cells](https://jupyter-mcp-server.datalayer.tech/operations/reactive-cells).
+
+| Tool | Summary |
+| --- | --- |
+| [`reactive_run_cell`](/mcp/tools/reactive-run-cell/) | Run a cell of the notebook, then every cell that reads what it defines. |
+| [`reactive_run_code`](/mcp/tools/reactive-run-code/) | Insert code as a new cell of the notebook and run it reactively. |
+| [`reactive_run_stale`](/mcp/tools/reactive-run-stale/) | Run again every cell whose output is stale, each after the cells it reads from. |
+| [`reactive_plan`](/mcp/tools/reactive-plan/) | Which cells would run after a cell, in the order they would run. |
+| [`reactive_graph`](/mcp/tools/reactive-graph/) | The notebook's dependency graph, and which outputs are stale. |
+| [`reactive_remove_cell`](/mcp/tools/reactive-remove-cell/) | Delete a code cell from the notebook and say which cells it leaves without a definition. |
 
 ## Sandboxes (extension)
 

@@ -14,6 +14,7 @@ import nbformat
 from mcp.types import ImageContent
 
 from jupyter_mcp_server.hooks import HookEvent, HookRegistry
+from jupyter_mcp_server.reactive import analyze, digest_of, ledger
 from jupyter_mcp_server.tools._base import BaseTool, ServerMode
 from jupyter_mcp_server.utils import (
     KERNEL_TIMEOUT_GRACE_SECONDS,
@@ -27,6 +28,8 @@ from jupyter_mcp_server.utils import (
     execute_via_execution_stack_http,
     get_current_notebook_context,
     get_jupyter_ydoc,
+    interrupt_when_cancelled,
+    keep_outputs_so_far,
     loro_room,
     loro_room_notebook,
     read_notebook_file,
@@ -36,9 +39,15 @@ from jupyter_mcp_server.utils import (
     settle_timed_out_execution,
     track_pending_execution,
     wait_for_code_sandbox_idle,
+    wait_for_execution,
     write_notebook_file,
 )
 from jupyter_mcp_server.utils import absolutize_under_root
+from jupyter_mcp_server.tools.reactive_tool import (
+    failed,
+    notebook_and_kernel,
+    source_text,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -234,7 +243,48 @@ class ExecuteCellTool(BaseTool):
 
         logger.info(f"Wrote {len(outputs)} outputs to cell {cell_index} in {notebook_path}")
 
-    async def execute(
+    async def execute(self, mode: ServerMode, **arguments) -> list[str | ImageContent]:
+        """Run the cell (see :meth:`_run`), and write that it ran.
+
+        Every run of a cell passes here, whichever tool asked for it, so this
+        is where the reactive ledger learns which cell ran, with which source
+        and whether it ended well: that, and the order of the runs, is what
+        says later that an output is stale. Two dictionary writes; the
+        notebook is not read again and the kernel is not asked.
+        """
+        self._ran: tuple[str, str] | None = None
+        #: Whether the run raised, timed out or was refused; what the ledger
+        #: is told, and what a reactive run stops on.
+        self.broke = True
+        errors = ledger.watch_errors()
+        manager = arguments.get("notebook_manager")
+        # The notebook is named before the cell runs: another client may
+        # activate another one while it does. The kernel is read after, since
+        # a run that found it gone bound a new one.
+        notebook, _ = notebook_and_kernel(manager, arguments.get("notebook_name"))
+        try:
+            outputs = await self._run(mode, **arguments)
+            self.broke = bool(errors) or failed(outputs)
+            return outputs
+        finally:
+            if self._ran is not None:
+                _, kernel = notebook_and_kernel(manager, notebook)
+                cell_id, source = self._ran
+                digest = digest_of(source)
+                ledger.record(
+                    notebook,
+                    kernel,
+                    cell_id,
+                    digest,
+                    failed=self.broke,
+                    defs=analyze(source, digest).defs,
+                )
+
+    def _note_cell(self, cell_id, source, cell_index: int) -> None:
+        """Remember the cell about to run, for the ledger."""
+        self._ran = (str(cell_id or f"index:{cell_index}"), source_text(source))
+
+    async def _run(
         self,
         mode: ServerMode,
         sandbox_server_client=None,
@@ -367,6 +417,7 @@ class ExecuteCellTool(BaseTool):
                 else:
                     code_to_execute = cell_source.to_py()
 
+                self._note_cell(cell_id, code_to_execute, cell_index)
                 if not code_to_execute or not code_to_execute.strip():
                     return []
 
@@ -426,6 +477,7 @@ class ExecuteCellTool(BaseTool):
                     raise ValueError(f"Cell {cell_index} is not a code cell")
 
                 code_to_execute = cell.source
+                self._note_cell(cell.get("id"), code_to_execute, cell_index)
                 if not code_to_execute.strip():
                     return []
 
@@ -523,6 +575,7 @@ class ExecuteCellTool(BaseTool):
                     )
 
                 cell_source = str(notebook[cell_index].get("source", ""))
+                self._note_cell(notebook[cell_index].get("id"), cell_source, cell_index)
 
                 # Execution through the runtime's own /execute route: the
                 # runtime runs the cell and writes its outputs into the
@@ -631,17 +684,10 @@ class ExecuteCellTool(BaseTool):
                     last_progress_emit = 0.0
                     timed_out = False
 
-                    # How to stop the cell, as opposed to stopping the wait
-                    # for it. This is the *streaming* loop — the documented
-                    # mode for long-running cells, and so the one most likely
-                    # to be cancelled — and it had neither hook while the
-                    # non-streaming loop in `utils` had both.
-                    try:
-                        from jupyter_mcp_server.tasks import register_interrupt
-
-                        await register_interrupt(runner.interrupt)
-                    except Exception as error:  # noqa: BLE001 - never in the way
-                        logger.debug("The interrupt could not be registered: %s", error)
+                    # This is the streaming loop, the mode for long-running
+                    # cells and so the one most likely to be cancelled: it
+                    # says how to stop the cell.
+                    interrupt_when_cancelled(runner)
 
                     # Monitor progress
                     while not execution_task.done():
@@ -666,19 +712,7 @@ class ExecuteCellTool(BaseTool):
                             current_outputs = notebook[cell_index].get("outputs", [])
                             if len(current_outputs) > last_output_count:
                                 last_output_count = len(current_outputs)
-                                # A cell cancelled at minute nine of ten has
-                                # no result and may have printed five hundred
-                                # lines.
-                                try:
-                                    from jupyter_mcp_server.tasks import record_output
-
-                                    await record_output(
-                                        safe_extract_outputs(current_outputs)
-                                    )
-                                except Exception as error:  # noqa: BLE001
-                                    logger.debug(
-                                        "Progress could not be recorded: %s", error
-                                    )
+                                await keep_outputs_so_far(current_outputs)
 
                         except Exception as e:
                             logger.debug("Could not check interim cell outputs: %s", e)
@@ -702,7 +736,7 @@ class ExecuteCellTool(BaseTool):
                         # Do not sleep past the remaining timeout budget (short
                         # timeouts used to wait a full second before re-check).
                         remaining = timeout_seconds - elapsed
-                        await asyncio.sleep(min(1.0, max(remaining, 0.0)))
+                        await wait_for_execution(execution_task, min(1.0, remaining))
 
                     # Wait for the execution to settle before snapshotting. On
                     # timeout the task is not cancelled (see

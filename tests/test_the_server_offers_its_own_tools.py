@@ -60,17 +60,24 @@ class TestWhatTheServerShips:
         assert spec.documentation == tool.description
         assert spec.annotations == tool.annotations
 
-    def test_they_are_one_toolset_a_client_can_ask_for(self):
+    def test_they_are_toolsets_a_client_can_ask_for(self):
+        """The notebook tools, on unless told otherwise, and the reactive
+        tools, on when asked for."""
         extension = CoreToolsExtension()
-        assert [toolset.name for toolset in extension.toolsets()] == ["notebooks"]
-        assert all(spec.toolset == "notebooks" for spec in extension.tools())
+        toolsets = {toolset.name: toolset.default for toolset in extension.toolsets()}
+        assert toolsets == {"notebooks": True, "reactive": False}
+        assert {spec.toolset for spec in extension.tools()} == {"notebooks", "reactive"}
+        assert all(
+            (spec.toolset == "reactive") == spec.name.startswith("reactive_")
+            for spec in extension.tools()
+        )
 
     def test_the_toolset_is_named_for_how_the_notebooks_are_opened(self):
         """A server set to Yjs offers `notebooks-yjs`, and only that."""
         set_config(notebook_toolset="notebooks-yjs")
         extension = CoreToolsExtension()
-        assert [toolset.name for toolset in extension.toolsets()] == ["notebooks-yjs"]
-        assert {spec.toolset for spec in extension.tools()} == {"notebooks-yjs"}
+        assert [toolset.name for toolset in extension.toolsets()] == ["notebooks-yjs", "reactive"]
+        assert {spec.toolset for spec in extension.tools()} == {"notebooks-yjs", "reactive"}
         assert "Yjs" in extension.toolsets()[0].description
 
     def test_lifting_happens_once(self):
@@ -102,7 +109,24 @@ class TestAHostBuildsAServerThatHasThem:
         manager = ExtensionManager()
         manager.discover()
         built = manager.host.build(parse_selection("only=notebooks"))
-        assert set(built.tool_names) == set(SCAFFOLD_TOOLS)
+        reactive = {name for name in SCAFFOLD_TOOLS if name.startswith("reactive_")}
+        assert reactive
+        assert set(built.tool_names) == set(SCAFFOLD_TOOLS) - reactive
+
+    def test_the_reactive_tools_come_when_asked_for(self, monkeypatch):
+        """Opt-in where a client picks toolsets: not served to a client that
+        said nothing, served beside the notebook tools to one that asked."""
+        from reactor_mcp_server import parse_selection
+
+        monkeypatch.setenv(EXTENSIONS_ENV, "none-but-this-server")
+        manager = ExtensionManager()
+        manager.discover()
+        reactive = {name for name in SCAFFOLD_TOOLS if name.startswith("reactive_")}
+        assert not set(manager.host.build().tool_names) & reactive
+        asked = manager.host.build(parse_selection("reactive"))
+        assert set(asked.tool_names) == set(SCAFFOLD_TOOLS)
+        alone = manager.host.build(parse_selection("only=reactive"))
+        assert set(alone.tool_names) == reactive
 
     def test_there_is_no_notebooks_loro_toolset(self):
         """No alias: `notebooks-loro` names nothing, the host says so, and a

@@ -2,7 +2,7 @@
   "manifest_version": "0.4",
   "name": "jupyter-mcp-server",
   "display_name": "Jupyter MCP Server",
-  "version": "2.3.11",
+  "version": "2.3.15",
   "description": "Connect AI agents to Jupyter Notebooks - execute code, manage notebooks, and interact with kernels in real-time",
   "long_description": "The Jupyter MCP Server enables AI agents like Claude to connect to and manage Jupyter Notebooks in real-time. It provides 14 tools to execute code, manage notebooks, read and write cells, and interact with Jupyter kernels through the standardized Model Context Protocol.\n\n**Requirements:** You need a running Jupyter server (JupyterLab or Jupyter Notebook) to connect to. Start one with:\n```\npip install jupyterlab\njupyter lab --port 8888 --IdentityProvider.token MY_TOKEN\n```",
   "author": {
@@ -86,6 +86,30 @@
     {
       "name": "execute_code",
       "description": "Execute arbitrary code directly in the kernel"
+    },
+    {
+      "name": "reactive_run_cell",
+      "description": "Run a cell, then every cell that reads what it defines, in dependency order"
+    },
+    {
+      "name": "reactive_run_code",
+      "description": "Insert code as a new cell and run it reactively"
+    },
+    {
+      "name": "reactive_run_stale",
+      "description": "Run again every cell whose output is stale"
+    },
+    {
+      "name": "reactive_plan",
+      "description": "List the cells that would run after a cell, without running anything"
+    },
+    {
+      "name": "reactive_graph",
+      "description": "Show the notebook's dependency graph and which outputs are stale"
+    },
+    {
+      "name": "reactive_remove_cell",
+      "description": "Delete a code cell and list the cells left without a definition"
     }
   ],
   "user_config": {

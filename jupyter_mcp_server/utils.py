@@ -16,6 +16,7 @@ from typing import Any, cast
 import nbformat
 from code_sandboxes import CodeSandboxClient
 from mcp.types import ImageContent
+from reactor_mcp_server.extensions.tasks import current_task
 
 # The capability name is declared once, where the registry declares it: two
 # spellings would drift, and the one that drifted would silently govern
@@ -167,7 +168,9 @@ def resolve_notebook_path(notebook_manager=None, notebook_name: str | None = Non
         return get_current_notebook_context(notebook_manager)
 
     if notebook_manager is None or notebook_name not in notebook_manager:
-        raise ValueError(f"Notebook '{notebook_name}' is not connected.")
+        from .notebook_manager import NoNotebookInUse  # noqa: PLC0415
+
+        raise NoNotebookInUse(notebook_name)
 
     return notebook_manager.get_notebook_path(notebook_name), notebook_manager.get_code_sandbox_id(
         notebook_name
@@ -205,7 +208,9 @@ def resolve_notebook_connection(notebook_manager, notebook_name: str | None = No
         return notebook_manager.get_current_connection()
 
     if notebook_name not in notebook_manager:
-        raise ValueError(f"Notebook '{notebook_name}' is not connected.")
+        from .notebook_manager import NoNotebookInUse  # noqa: PLC0415
+
+        raise NoNotebookInUse(notebook_name)
 
     return notebook_manager.get_notebook_connection(notebook_name)
 
@@ -630,6 +635,10 @@ def extract_output(output: dict | Any) -> str | ImageContent:
             return f"[{output_type} Data: keys={list(data.keys())}]"
 
     elif output_type == "error":
+        # A run that is watching learns its cell raised (see reactive.ledger).
+        from jupyter_mcp_server.reactive import ledger as _ledger  # noqa: PLC0415
+
+        _ledger.note_error()
         traceback = output.get("traceback", [])
         if isinstance(traceback, list):
             clean_traceback = []
@@ -1136,6 +1145,58 @@ async def settle_timed_out_execution(
         pass
 
 
+def interrupt_when_cancelled(runner: Any) -> None:
+    """Say how to stop the work of the task this call runs as.
+
+    Cancelling a task stops the wait for a cell, not the cell: the kernel
+    would go on running it and holding its sandbox while the task said
+    ``cancelled``. The frame that holds the kernel says here how to stop it,
+    and ``tasks/cancel`` does that first.
+
+    The interrupt is a request to the kernel's server, so it runs in a
+    thread: the event loop goes on serving the other callers while it is
+    answered. Nothing to do for a plain call, which has no task.
+    """
+    task = current_task()
+    if task is None or not hasattr(runner, "interrupt"):
+        return
+    task.on_cancel(lambda: asyncio.to_thread(runner.interrupt))
+
+
+async def keep_outputs_so_far(outputs: Any) -> None:
+    """Keep what the cell has printed so far with the task this call runs as.
+
+    A task's result arrives whole when its tool returns. A cell cancelled
+    before that has no result and may have printed five hundred lines: what
+    is kept here becomes the result of a cancelled task. Each call replaces
+    the previous one, since the caller holds every output so far. Nothing to
+    do for a plain call.
+    """
+    task = current_task()
+    if task is None:
+        return
+    await task.partial(
+        {
+            "content": [
+                block.model_dump(by_alias=True, mode="json", exclude_none=True)
+                if isinstance(block, ImageContent)
+                else {"type": "text", "text": str(block)}
+                for block in safe_extract_outputs(outputs)
+            ]
+        }
+    )
+
+
+async def wait_for_execution(execution_task: Any, seconds: float) -> None:
+    """Wait until the execution ends, ``seconds`` at most.
+
+    Woken by the end of the execution itself, so a cell that finishes, or is
+    interrupted, is noticed at once and not at the next tick of a sleep. The
+    execution is never cancelled by this wait.
+    """
+    await asyncio.wait([execution_task], timeout=max(seconds, 0.0))
+
+
 def ensure_execution_completed(reply) -> None:
     """Raise unless ``reply`` is the reply of a cell the kernel actually ran.
 
@@ -1209,18 +1270,8 @@ async def execute_cell_with_forced_sync(
     last_output_count = 0
     last_progress_emit = 0.0
 
-    # How to stop the cell, as opposed to stopping the wait for it. Cancelling
-    # the task cancels this loop; the kernel would keep running the cell, keep
-    # holding the sandbox and keep costing money while the task said
-    # `cancelled`. Registered here because this is the frame that holds the
-    # kernel — a no-op for a synchronous call, which has no task.
-    if hasattr(runner, "interrupt"):
-        try:
-            from jupyter_mcp_server.tasks import register_interrupt
-
-            await register_interrupt(runner.interrupt)
-        except Exception as error:  # noqa: BLE001 - never in the way of the cell
-            logger.debug("The interrupt could not be registered: %s", error)
+    # This is the frame that holds the kernel: it says how to stop the cell.
+    interrupt_when_cancelled(runner)
 
     while not execution_future.done():
         elapsed = time.perf_counter() - start_time
@@ -1247,16 +1298,7 @@ async def execute_cell_with_forced_sync(
                 logger.info(
                     f"Cell {cell_index} progress: {len(current_outputs)} outputs after {elapsed:.1f}s"
                 )
-                # Into the task, where a reader can see them. A cell cancelled
-                # at minute nine of ten has no result and may have printed
-                # five hundred lines; without this the task answers with
-                # nothing, which reads as "it produced nothing".
-                try:
-                    from jupyter_mcp_server.tasks import record_output
-
-                    await record_output(safe_extract_outputs(current_outputs))
-                except Exception as error:  # noqa: BLE001 - never in the way
-                    logger.debug("Progress could not be recorded: %s", error)
+                await keep_outputs_so_far(current_outputs)
 
         except Exception as e:
             logger.debug(f"Output check failed: {e}")
@@ -1277,7 +1319,7 @@ async def execute_cell_with_forced_sync(
             )
 
         remaining = timeout_seconds - elapsed
-        await asyncio.sleep(min(1.0, max(remaining, 0.0)))
+        await wait_for_execution(execution_future, min(1.0, remaining))
 
     # Get final result
     try:

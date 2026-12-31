@@ -172,7 +172,7 @@ snapshot of the running server and published at
 [**jupyter-mcp-server.datalayer.tech/mcp**](https://jupyter-mcp-server.datalayer.tech/mcp) — so it is never out of step with the
 code, which a table copied into this file would be.
 
-They fall into four groups:
+They fall into five groups:
 
 - **Server and code sandbox** — browse the Jupyter file system, list kernels, connect to
   a server at runtime, and launch, select and terminate code sandboxes.
@@ -182,6 +182,9 @@ They fall into four groups:
   and clear their outputs.
 - **Execution** — run a cell or arbitrary code on the active backend, with multimodal
   output and streaming where the sandbox supports it.
+- **Reactive cells** — run a cell and have every cell that reads what it defines run
+  again after it, in dependency order, and see which outputs are stale. See
+  [Reactive cells](https://jupyter-mcp-server.datalayer.tech/operations/reactive-cells).
 
 Sandbox tools need the optional `jupyter_mcp_sandboxes` extension; see
 [Sandbox Variants](#-sandbox-variants).

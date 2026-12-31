@@ -25,7 +25,7 @@ names stay, and this reads what they registered.
 
 The same is true of everything else the module-level server holds — its
 resources, its prompt, the request handlers for `resources/subscribe`,
-`logging/setLevel` and the task methods, and the management routes — but none
+`logging/setLevel`, and the management routes — but none
 of that is a contribution and some of it could not be one. A built server is
 *furnished* with them instead, on `on_server`, which is the hook for what a
 tool list cannot express. Leaving them out is worse than losing the tools:
@@ -44,6 +44,27 @@ from reactor import PluginCompatibility, PluginManifest
 from reactor_mcp_server import McpExtension, ToolSpec, Toolset
 
 logger = logging.getLogger(__name__)
+
+#: The tools whose call may outlive the request that made it, and how:
+#: ``"optional"`` gives a task to a client that speaks tasks and the plain
+#: call to any other. The tools that run code: a cell can take ten minutes,
+#: and a client should not have to hold a connection open for them.
+#:
+#: Said by name, in one place, because the tools are registered by a
+#: decorator on a server that is made before them: the module server and
+#: every server a host builds read this.
+TASK_TOOLS: dict[str, str] = {
+    "execute_cell": "optional",
+    "execute_code": "optional",
+    "insert_execute_code_cell": "optional",
+    # A reactive run is as many cells as read from the one that ran.
+    "reactive_run_cell": "optional",
+    "reactive_run_code": "optional",
+    "reactive_run_stale": "optional",
+}
+
+#: The toolset of the reactive tools, which is also the prefix of their names.
+REACTIVE_TOOLSET = "reactive"
 
 
 def core_toolset() -> str:
@@ -79,6 +100,27 @@ _DESCRIPTIONS = {
 }
 
 
+#: What the reactive toolset says of itself, and what a model should know to
+#: use it well: sent with the server's instructions when the toolset is on.
+_REACTIVE_DESCRIPTION = (
+    "Run a notebook's cells reactively: running a cell runs again the cells that "
+    "read what it defines, in order, and the tools say which outputs are stale."
+)
+REACTIVE_INSTRUCTIONS = (
+    "**REACTIVE CELLS**: to change a value other cells read, run its cell with "
+    "`reactive_run_cell` rather than `execute_cell`: the cells that read what it "
+    "defines run again after it, in dependency order, so no output is left computed "
+    "from an old value. `reactive_graph` says which outputs are stale and why; "
+    "`reactive_run_stale` runs them again. One cell defines a name: a name two cells "
+    "define is refused, as are cells that read from each other in a circle."
+)
+
+
+def toolset_of(name: str) -> str:
+    """The toolset one of this server's own tools belongs to."""
+    return REACTIVE_TOOLSET if name.startswith(f"{REACTIVE_TOOLSET}_") else core_toolset()
+
+
 class CoreToolsExtension(McpExtension):
     """The server's own tools, as contributions.
 
@@ -96,7 +138,7 @@ class CoreToolsExtension(McpExtension):
         return PluginManifest(
             name="jupyter-mcp-server",
             version=__version__,
-            description="The notebook tools this server ships itself.",
+            description="The notebook and reactive tools this server ships itself.",
             author="Datalayer",
             tags=["jupyter", "notebooks"],
             compatibility=PluginCompatibility(api_version="v1"),
@@ -104,7 +146,20 @@ class CoreToolsExtension(McpExtension):
 
     def toolsets(self) -> tuple[Toolset, ...]:
         name = core_toolset()
-        return (Toolset(name=name, description=_DESCRIPTIONS[name]),)
+        return (
+            Toolset(name=name, description=_DESCRIPTIONS[name]),
+            # Opt-in where a client chooses its toolsets in the URL
+            # (`/mcp?reactive`): one that came for the notebook tools does
+            # not read six more descriptions. A server that serves one tool
+            # list (stdio, streamable HTTP, the Jupyter extension) has them.
+            Toolset(
+                name=REACTIVE_TOOLSET,
+                title="Reactive cells",
+                description=_REACTIVE_DESCRIPTION,
+                instructions=REACTIVE_INSTRUCTIONS,
+                default=False,
+            ),
+        )
 
     def tools(self) -> tuple[ToolSpec, ...]:
         """Every tool the server registered on itself, as a `ToolSpec`.
@@ -140,7 +195,6 @@ class CoreToolsExtension(McpExtension):
         from jupyter_mcp_server.server import SCAFFOLD_TOOLS, mcp  # noqa: PLC0415
 
         manager = mcp._tool_manager
-        toolset = core_toolset()
         specs: list[ToolSpec] = []
         for name in SCAFFOLD_TOOLS:
             tool: Any = manager.get_tool(name)
@@ -154,7 +208,8 @@ class CoreToolsExtension(McpExtension):
                     description=tool.description or "",
                     title=tool.title or "",
                     annotations=tool.annotations,
-                    toolset=toolset,
+                    toolset=toolset_of(name),
+                    task=TASK_TOOLS.get(name),
                 )
             )
         return specs
@@ -196,11 +251,14 @@ def furnish(target: Any, source: Any) -> None:
     try:
         handlers = target._lowlevel_server._request_handlers
         for method, entry in source._lowlevel_server._request_handlers.items():
-            handlers.setdefault(method, entry)
+            # Not `tasks/*`: a built server speaks tasks through the
+            # extension it was made with, and its own tools' modes.
+            if not method.startswith("tasks/"):
+                handlers.setdefault(method, entry)
     except Exception:  # noqa: BLE001
         logger.exception(
             "The built server serves none of this server's extra methods; "
-            "subscriptions and tasks will be missing from what it advertises"
+            "subscriptions will be missing from what it advertises"
         )
 
     try:

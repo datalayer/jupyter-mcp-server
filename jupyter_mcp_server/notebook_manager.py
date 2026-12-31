@@ -69,6 +69,29 @@ FLUSH_TIMEOUT = 5.0
 _REFUSAL_POLL = 0.05
 
 
+class NoNotebookInUse(ValueError):
+    """The call is about a notebook, and none it could be about is in use.
+
+    Said in a sentence that names what to do first: with no notebook to
+    connect to, what fails otherwise is the address of a document made of
+    nothing, in the words of the library that builds it.
+    """
+
+    def __init__(self, notebook_name: str | None = None) -> None:
+        if notebook_name is None:
+            sentence = (
+                "No notebook is in use. Call use_notebook with the path of a notebook "
+                "first, then call this tool again."
+            )
+        else:
+            sentence = (
+                f"Notebook '{notebook_name}' is not connected. Call use_notebook with "
+                "that name and the path of the notebook first; list_notebooks shows the "
+                "notebooks in use."
+            )
+        super().__init__(sentence)
+
+
 class NotebookOpenElsewhere(RuntimeError):
     """The notebook is open in the other collaboration backend.
 
@@ -791,6 +814,9 @@ class NotebookManager:
             True if removed successfully, False if not found
         """
         if name in self._notebooks:
+            from jupyter_mcp_server.reactive import ledger  # noqa: PLC0415
+
+            ledger.forget(name)
             try:
                 from jupyter_mcp_server.watchers import watchers  # noqa: PLC0415
 
@@ -1091,6 +1117,24 @@ class NotebookManager:
         """
         return self._current_notebook
 
+    def name_in_use(self, notebook_name: str | None = None) -> str:
+        """The name of the notebook a call is about, which is in use.
+
+        The one named, or the current one when none is named. Read from what
+        this manager holds: nothing is asked of a server.
+
+        Raises:
+            NoNotebookInUse: The notebook named is not in use, or none is.
+        """
+        if notebook_name is not None:
+            if notebook_name not in self._notebooks:
+                raise NoNotebookInUse(notebook_name)
+            return notebook_name
+        current = self._current_notebook or self._default_notebook_name
+        if current not in self._notebooks:
+            raise NoNotebookInUse()
+        return current
+
     def get_current_connection(self) -> NotebookConnection:
         """
         Get the connection for the currently active notebook.
@@ -1100,7 +1144,7 @@ class NotebookManager:
             NotebookConnection context manager for the current notebook
 
         Raises:
-            ValueError: If no notebooks exist and no default config is available
+            NoNotebookInUse: If no notebook is in use and none is configured
         """
         current = self._current_notebook or self._default_notebook_name
 
@@ -1109,6 +1153,11 @@ class NotebookManager:
         if current not in self._notebooks and current == self._default_notebook_name:
             # Return a connection using default configuration
             config = get_config()
+            if not config.document_id:
+                # No notebook was used and none is configured: there is no
+                # document to connect to, and a room address made of nothing
+                # fails far from here, in words that say nothing of it.
+                raise NoNotebookInUse()
             return NotebookConnection(
                 {
                     "server_url": config.resolved_document_url(),

@@ -41,45 +41,48 @@ class TestTheTasksPage:
     def page(self):
         return _page("architecture", "tasks", "index.mdx")
 
-    def test_it_names_the_variable_the_server_reads(self, page):
-        """Whole-word, not a substring: a page naming a prefix of the real
-        variable passes a loose check while telling the reader to set
-        something nothing reads."""
-        from jupyter_mcp_server.tasks import TASK_STORE_CLASS_ENV
+    @pytest.fixture(scope="class")
+    def bound(self):
+        """The `tasks/*` methods the server serves, by the revisions each
+        one is served in (`None`: every revision)."""
+        from jupyter_mcp_server.server import _TASKS
 
-        assert re.search(rf"\b{re.escape(TASK_STORE_CLASS_ENV)}\b", page)
+        return {binding.method: binding.protocol_versions for binding in _TASKS.methods()}
 
     def test_it_names_the_extension_identifier_the_server_advertises(self, page):
-        from jupyter_mcp_server.tasks import TASKS_EXTENSION
+        from reactor_mcp_server.extensions.tasks import TASKS_EXTENSION
 
+        from jupyter_mcp_server.server import mcp
+
+        assert TASKS_EXTENSION in mcp.extensions
         assert TASKS_EXTENSION in page
+        assert "io.datalayer/tasks" not in page
 
-    def test_it_documents_the_methods_the_server_actually_binds(self, page):
-        """Both ways. A method on the page that is not bound sends somebody to
-        a `METHOD_NOT_FOUND`; one bound but undocumented is a feature nobody
-        can find."""
-        from jupyter_mcp_server.tasks import TasksExtension
+    def test_it_lists_the_tools_that_may_be_tasks(self, page):
+        from jupyter_mcp_server.core_tools import TASK_TOOLS
 
-        bound = {binding.method for binding in TasksExtension().methods()}
-        # From the methods table alone. The page also *names* `tasks/update`
-        # in order to say it does not exist, and reading that as a documented
-        # method would make the page contradict itself here.
-        documented = set(re.findall(r"^\| `(tasks/[a-z]+)` \|", page, re.MULTILINE))
-        assert documented == bound
+        rows = re.findall(r"^\| `([a-z_]+)` \| (optional|required) \|", page, re.MULTILINE)
+        documented = dict(rows)
+        assert documented == TASK_TOOLS
 
-    def test_it_says_there_is_no_tasks_update_and_there_is_not(self, page):
-        """The page makes a negative claim, which is the kind most likely to
-        stop being true without anyone noticing."""
-        from jupyter_mcp_server.tasks import TasksExtension
-
-        assert "no `tasks/update`" in page
-        assert "tasks/update" not in {b.method for b in TasksExtension().methods()}
+    def test_it_documents_the_methods_the_server_actually_binds(self, page, bound):
+        """Both ways, and per shape. A method on the page that is not bound
+        sends somebody to a `METHOD_NOT_FOUND`; one bound but undocumented is
+        a feature nobody can find."""
+        extension, specification = page.split("### Specification 2025-11-25")
+        specification = specification.split("## Following a long execution")[0]
+        documented = set(re.findall(r"^\| `(tasks/[a-z]+)` \|", extension, re.MULTILINE))
+        assert documented == {"tasks/get", "tasks/update", "tasks/cancel"}
+        assert documented == {method for method, versions in bound.items() if versions is None}
+        earlier = set(re.findall(r"^\| `(tasks/[a-z]+)` \|", specification, re.MULTILINE))
+        assert earlier == {"tasks/get", "tasks/result", "tasks/list", "tasks/cancel"}
+        assert earlier <= set(bound)
 
     def test_it_names_the_meta_key_a_client_actually_sends(self, page):
         """The key travels in an open `_meta` map, so nothing validates the
         spelling. A page with the wrong one gives a client no error and no
-        deduplication — every retry a second ten-minute cell."""
-        from jupyter_mcp_server.tasks import IDEMPOTENCY_KEY_META
+        deduplication: every retry a second ten-minute cell."""
+        from reactor_mcp_server.extensions.tasks import IDEMPOTENCY_KEY_META
 
         assert IDEMPOTENCY_KEY_META in page
 
@@ -89,69 +92,57 @@ class TestTheTasksPage:
         for status in typing.get_args(types.TaskStatus):
             assert re.search(rf"`{status}`", page), status
 
-    def test_the_retention_numbers_are_the_ones_the_server_uses(self, page):
+    def test_the_numbers_are_the_ones_the_server_uses(self, page):
         """A page that says fifteen minutes while the code says five sends
         somebody looking for a bug in their client."""
-        from jupyter_mcp_server.tasks import DEFAULT_TTL_MS, MAX_TTL_MS
+        from jupyter_mcp_server.extensions import get_extension_manager
 
+        settings = get_extension_manager().tasks_protocol.settings
         # Whitespace-tolerant: prose wraps, and reflowing a paragraph to
         # satisfy a test is the test telling the page how to look.
-        assert re.search(rf"{DEFAULT_TTL_MS // 60000}\s+minutes", page)
-        assert re.search(rf"{MAX_TTL_MS // 3600000}\s+hours", page)
+        assert re.search(rf"{settings.default_ttl_ms // 60000}\s+minutes", page)
+        assert re.search(rf"{settings.max_ttl_ms // 3600000}\s+hours", page)
+        assert settings.cancel_grace_seconds == 2.0 and re.search(r"two\s+seconds", page)
+        assert settings.result_wait_seconds == 120.0 and re.search(r"two\s+minutes", page)
+        assert f'"pollIntervalMs": {settings.poll_interval_ms}' in page
 
-    def test_the_interrupt_helper_it_shows_is_the_one_that_exists(self, page):
+    def test_the_calls_it_shows_are_the_ones_that_exist(self, page):
         """A page showing a call that raises `ImportError` reads to whoever
         typed it as their own mistake."""
-        from jupyter_mcp_server import tasks
+        from reactor_mcp_server.extensions import tasks
 
-        assert "register_interrupt" in page
-        assert hasattr(tasks, "register_interrupt")
+        assert "from reactor_mcp_server.extensions.tasks import current_task" in page
+        assert "task.on_cancel(" in page and hasattr(tasks.Task, "on_cancel")
+        assert "task.partial(" in page and hasattr(tasks.Task, "partial")
+        assert "from reactor_mcp_server.extensions.tasks import TASK_STORES" in page
+        assert hasattr(tasks, "TASK_STORES")
 
-    def test_the_output_helper_it_shows_is_the_one_that_exists(self, page):
-        """Same reason as the interrupt above: a page showing a call that
-        raises `ImportError` reads to whoever typed it as their own
-        mistake."""
-        from jupyter_mcp_server import tasks
+    def test_it_says_how_a_client_is_told_of_the_end_of_a_task(self, page):
+        """The methods a client listens with, by the names the extension
+        sends, the bounds it holds a caller to, and the point this server
+        contributes its scope check at."""
+        from mcp.types import TaskStatusNotification
+        from reactor_mcp_server.extensions import tasks
 
-        assert "record_output" in page
-        assert hasattr(tasks, "record_output")
+        from jupyter_mcp_server.extensions import get_extension_manager
 
-    def test_the_page_says_replaces_and_the_code_replaces(self, page):
-        """The one thing a caller has to know, and the one that would break
-        silently: appending would have every reader deduplicate what it
-        reads, and the page telling them otherwise is worse than saying
-        nothing."""
-        import inspect
-
-        from jupyter_mcp_server import tasks
-
-        assert "**replaces** rather than appends" in page
-        source = inspect.getsource(tasks.record_output)
-        assert "partial=list(outputs)" in source
-        assert "+=" not in source and "extend" not in source
-
-    def test_the_page_says_a_result_that_arrived_wins_and_it_does(self, page):
-        """A claim about a race, which is the kind nobody re-reads."""
-        import inspect
-
-        from jupyter_mcp_server import tasks
-
-        assert "A tool's own result always wins" in page
-        assert "record.result is None" in inspect.getsource(
-            tasks.TasksExtension._mark_cancelled
-        )
+        told = page.split("## Being told when it ends")[1].split("\n## ")[0]
+        assert "No task notification is sent" not in page
+        assert '"method": "subscriptions/listen"' in told and '"taskIds"' in told
+        assert '"method": "notifications/tasks"' in told
+        assert TaskStatusNotification.model_fields["method"].default in told
+        settings = get_extension_manager().tasks_protocol.settings
+        assert settings.notifications
+        assert re.search(rf"follows {settings.max_listened_tasks}\s+tasks", told)
+        assert re.search(rf"holds {settings.max_listens_per_principal}\s+streams", told)
+        assert "`TASK_GUARDS`" in page and hasattr(tasks, "TASK_GUARDS")
 
     def test_the_store_methods_it_tells_you_to_write_are_the_ones_called(self, page):
-        """Both directions, and that is the half that was missing.
-
-        A method on the page that the code does not call is a store somebody
-        wrote for nothing. A method the code *does* call and the page omits
-        is worse: the store gets written without it, and the first call is an
-        `AttributeError` from inside the server. Adding `find_by_key` for the
-        idempotency key is exactly how that happens — nothing about adding a
-        protocol method makes you re-read a documentation page.
-        """
-        from jupyter_mcp_server.tasks import TaskStore
+        """Both directions. A method on the page that the code does not call
+        is a store somebody wrote for nothing. A method the code *does* call
+        and the page omits is worse: the store gets written without it, and
+        the first call is an `AttributeError` from inside the server."""
+        from reactor_mcp_server.extensions.tasks import TaskStore
 
         required = {
             name

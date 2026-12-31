@@ -18,9 +18,11 @@ from jupyter_mcp_server.tools._base import BaseTool, ServerMode
 from jupyter_mcp_server.utils import (
     KERNEL_TIMEOUT_GRACE_SECONDS,
     emit_execution_progress,
+    interrupt_when_cancelled,
     release_borrowed_kernel_when_idle,
     settle_timed_out_execution,
     track_pending_execution,
+    wait_for_execution,
 )
 
 logger = logging.getLogger(__name__)
@@ -201,13 +203,7 @@ class ExecuteCodeTool(BaseTool):
             # Explicit user cancellation (`tasks/cancel`) interrupts the kernel;
             # timeouts below leave the kernel running so interruption remains a
             # user decision.
-            if code_sandbox_client is not None and hasattr(code_sandbox_client, "interrupt"):
-                try:
-                    from jupyter_mcp_server.tasks import register_interrupt
-
-                    await register_interrupt(code_sandbox_client.interrupt)
-                except Exception as error:  # noqa: BLE001 - never in the way
-                    logger.debug("The interrupt could not be registered: %s", error)
+            interrupt_when_cancelled(code_sandbox_client)
 
             # Wait for execution with timeout, emitting MCP keepalive progress
             # so clients do not idle-timeout on long-running cells.
@@ -250,7 +246,7 @@ class ExecuteCodeTool(BaseTool):
 
                 remaining = timeout - elapsed
                 poll = min(1.0, max(0.05, progress_interval / 5 if progress_interval else 1.0))
-                await asyncio.sleep(min(poll, max(remaining, 0.0)))
+                await wait_for_execution(execution_task, min(poll, remaining))
 
             outputs = execution_task.result()
 

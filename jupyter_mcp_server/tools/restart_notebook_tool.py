@@ -21,6 +21,14 @@ class RestartNotebookTool(BaseTool):
 
     async def _report_restarted(self, kernel_id: str, notebook_name: str) -> None:
         """Tell the hooks a kernel restarted. Called only once one actually has."""
+        # Nothing that ran is in the new kernel's memory: every cell reads as
+        # not run from here on.
+        from jupyter_mcp_server.reactive import ledger  # noqa: PLC0415
+
+        ledger.forget(notebook_name)
+        # Notebooks can share a kernel: the restart emptied it for all of them.
+        if kernel_id:
+            ledger.forget_kernel(str(kernel_id))
         await HookRegistry.get_instance().fire(
             HookEvent.KERNEL_LIFECYCLE,
             event_type="restarted",

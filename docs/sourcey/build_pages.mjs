@@ -34,8 +34,18 @@ const GROUPS = [
   ["Notebooks", ["use_notebook", "use_notebook_by_name", "list_notebooks", "read_notebook", "restart_notebook", "unuse_notebook"]],
   ["Cells", ["insert_cell", "read_cell", "edit_cell_source", "overwrite_cell_source", "move_cell", "delete_cell", "clear_cell_output"]],
   ["Execution", ["execute_cell", "insert_execute_code_cell", "execute_code"]],
+  ["Reactive cells", ["reactive_run_cell", "reactive_run_code", "reactive_run_stale", "reactive_plan", "reactive_graph", "reactive_remove_cell"]],
   ["Sandboxes (extension)", ["launch_sandbox", "list_sandboxes", "use_sandbox", "terminate_sandbox"]],
 ];
+
+// A sentence under a group's heading on the index, for a group whose tools
+// share rules a single tool page cannot hold.
+const GROUP_NOTES = {
+  "Reactive cells":
+    "Running a cell runs again the cells that read what it defines, and the tools say which outputs are stale. " +
+    "The rules, what stale means and an example are in " +
+    "[Reactive cells](https://jupyter-mcp-server.datalayer.tech/operations/reactive-cells).",
+};
 
 const tools = new Map((spec.tools ?? []).map((t) => [t.name, t]));
 const prompts = spec.prompts ?? [];
@@ -363,6 +373,7 @@ for (const template of resourceTemplates) {
   );
   for (const [group, names] of GROUPS) {
     lines.push(`## ${group}`, "");
+    if (GROUP_NOTES[group]) lines.push(GROUP_NOTES[group], "");
     lines.push("| Tool | Summary |", "| --- | --- |");
     for (const n of names) {
       lines.push(`| [\`${n}\`](${urlOf("tools", n)}) | ${esc(firstSentence(tools.get(n).description))} |`);
