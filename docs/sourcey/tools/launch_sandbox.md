@@ -30,6 +30,7 @@ MCP_SERVER and JUPYTER_SERVER modes.
 | `token` | string \| null | no | `null` | Kaggle API token for the kaggle variant (falls back to KAGGLE_API_TOKEN) |
 | `python_version` | string \| null | no | `null` | Modal Python version override (e.g. 3.12). Only used for modal variant. |
 | `snapshot_name` | string \| null | no | `null` | Start from a saved snapshot instead of an empty sandbox, restoring the state it was taken in. Only the datalayer variant has snapshots; naming one for any other variant is refused rather than quietly started empty. |
+| `max_lifetime` | integer \| null | no | `null` | Optional: how long the provider keeps the sandbox, in seconds, after which it ends whether in use or not. On the datalayer variant it is the time reserved for it. Omit for the provider's default. |
 
 ## Output
 
@@ -77,14 +78,15 @@ MCP_SERVER and JUPYTER_SERVER modes.
       "channels_url": null,
       "token": null,
       "python_version": null,
-      "snapshot_name": null
+      "snapshot_name": null,
+      "max_lifetime": null
     }
   }
 }
 ```
 
 ```python
-result = await session.call_tool("launch_sandbox", arguments={"sandbox_name": "<sandbox_name>", "variant": None, "timeout": 60, "environment": None, "environment_version": None, "gpu": None, "server_url": None, "kernel_id": None, "proxy_token": None, "channels_url": None, "token": None, "python_version": None, "snapshot_name": None})
+result = await session.call_tool("launch_sandbox", arguments={"sandbox_name": "<sandbox_name>", "variant": None, "timeout": 60, "environment": None, "environment_version": None, "gpu": None, "server_url": None, "kernel_id": None, "proxy_token": None, "channels_url": None, "token": None, "python_version": None, "snapshot_name": None, "max_lifetime": None})
 ```
 
 ## Source

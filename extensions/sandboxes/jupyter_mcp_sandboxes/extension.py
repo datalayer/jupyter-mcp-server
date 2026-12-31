@@ -474,6 +474,18 @@ class SandboxesExtension(JupyterMCPExtension):
                     )
                 ),
             ] = None,
+            max_lifetime: Annotated[
+                int | None,
+                Field(
+                    description=(
+                        "Optional: how long the provider keeps the sandbox, in "
+                        "seconds, after which it ends whether in use or not. On "
+                        "the datalayer variant it is the time reserved for it. "
+                        "Omit for the provider's default."
+                    ),
+                    ge=60,
+                ),
+            ] = None,
         ) -> ToolAnswer:
             """Launch a code sandbox that can be used instead of Jupyter kernels.
 
@@ -509,6 +521,7 @@ class SandboxesExtension(JupyterMCPExtension):
                     token=token,
                     python_version=python_version,
                     snapshot_name=snapshot_name,
+                    max_lifetime=max_lifetime,
                 )
             )
 

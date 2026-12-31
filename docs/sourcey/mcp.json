@@ -923,6 +923,19 @@
             ],
             "default": null,
             "description": "Start from a saved snapshot instead of an empty sandbox, restoring the state it was taken in. Only the datalayer variant has snapshots; naming one for any other variant is refused rather than quietly started empty."
+          },
+          "max_lifetime": {
+            "anyOf": [
+              {
+                "minimum": 60,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional: how long the provider keeps the sandbox, in seconds, after which it ends whether in use or not. On the datalayer variant it is the time reserved for it. Omit for the provider's default."
           }
         },
         "required": [
