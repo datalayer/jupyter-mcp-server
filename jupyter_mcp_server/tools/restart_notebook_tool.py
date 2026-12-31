@@ -176,6 +176,12 @@ class RestartNotebookTool(BaseTool):
             return f"Notebook '{notebook_name}' kernel restarted successfully. Memory state and imported packages have been cleared."
 
         elif mode == ServerMode.MCP_SERVER:
+            if notebook_manager.get_code_sandbox(notebook_name) is None:
+                return (
+                    f"Failed to restart notebook '{notebook_name}': it has no kernel "
+                    "attached yet. Attach or start one with "
+                    '`use_notebook(..., kernel_id="NEW")` or `use_sandbox`, or run a cell first.'
+                )
             # MCP_SERVER mode: Use notebook_manager's restart_notebook method
             success = notebook_manager.restart_notebook(notebook_name)
 
