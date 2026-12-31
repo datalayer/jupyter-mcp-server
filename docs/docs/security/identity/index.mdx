@@ -276,13 +276,15 @@ requirement is declared. An unscoped identity passes every check.
   renders, so a refused caller is not told which notebooks are connected. A
   prompt the table does not list needs the strongest requirement, as an
   unlisted tool does.
-- **Tasks.** A task belongs to the principal that created it: the user *and*
-  the client (`Identity.username` and `Identity.client_id`). `tasks/list`,
-  `tasks/get`, `tasks/result` and `tasks/cancel` answer it only to that
-  principal, and only while its credential still holds the scopes the task's
-  tool needed. Anyone else gets `No such task`, the same answer as for an id
-  that never existed. Idempotency keys are per principal, and the tool's
-  scopes are checked before a key is looked up or a task is created.
+- **Tasks.** A task belongs to the principal that created it: the subject
+  *and* the client of the verified token. `tasks/list`, `tasks/get`,
+  `tasks/result`, `tasks/update` and `tasks/cancel` answer it only to that
+  principal. Anyone else gets `No such task`, the same answer as for an id
+  that never existed, and idempotency keys are per principal. A caller must
+  also still hold the scopes the task's tool needs to get, read the result
+  of, update or cancel a task: a credential narrowed since is told
+  `No such task`. The tool's scopes are checked before a key is looked up or
+  a task is created.
 - **Built servers.** A server a host builds per toolset
   (`ExtensionManager().host.build()`, served by `create_mcp_app`) is a
   `ScopedMCPServer`: it applies the same checks to the tools, resources and

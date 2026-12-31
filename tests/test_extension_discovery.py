@@ -26,7 +26,7 @@ import importlib.metadata as metadata
 from typing import Any
 
 import pytest
-from reactor import PluginCompatibility, PluginManifest
+from reactor import PluginCompatibility, PluginManifest, ReactorExtension
 from reactor_mcp_server import McpExtension
 
 from jupyter_mcp_server.extensions import (
@@ -91,6 +91,11 @@ def any_jupyter_factory() -> Any:
 
 def base_jupyter_factory() -> McpExtension:
     return Jupyter()
+
+
+def grouped_factory() -> ReactorExtension:
+    BUILT.append("grouped")
+    raise AssertionError("passed over, so never built")
 
 
 def broken_factory() -> Jupyter:
@@ -225,3 +230,47 @@ class TestWhatIsReallyInstalled:
         others = [each for name, each in manager._extensions.items() if name != CORE]
         assert len(others) == 1
         assert not isinstance(others[0], JupyterMCPExtension)
+
+
+class TestTheMcpExtensionsOfTheFoundation:
+    """`reactor_mcp_server` publishes its MCP extensions on the group, each a
+    reactor extension grouping its plugins."""
+
+    NAMES = {
+        "mcp-tasks",
+        "mcp-events",
+        "mcp-skills",
+        "mcp-apps",
+        "mcp-authorization",
+        "mcp-discovery",
+    }
+
+    def test_they_are_installed_and_none_is_registered_for_that(self, monkeypatch):
+        monkeypatch.delenv(EXTENSIONS_ENV, raising=False)
+        published = {
+            point.name for point in metadata.entry_points(group=EXTENSION_ENTRY_POINT_GROUP)
+        }
+        assert self.NAMES <= published, published
+        assert not self.NAMES & set(_registered())
+
+    def test_a_factory_of_a_reactor_extension_is_not_called(self, installed):
+        installed(grouped=grouped_factory)
+        assert _registered() == []
+        assert BUILT == []
+
+    def test_one_is_loaded_when_named(self, monkeypatch):
+        from reactor_mcp_server.extensions.events import EVENTS_EXTENSION
+
+        monkeypatch.setenv(EXTENSIONS_ENV, "mcp-events")
+        manager = ExtensionManager()
+        manager.discover()
+        assert "mcp-events" in manager._extensions
+        assert EVENTS_EXTENSION in manager.host.build().server.extensions
+
+    def test_tasks_are_loaded_whatever_is_named(self, monkeypatch):
+        from reactor_mcp_server.extensions.tasks import TASKS_EXTENSION
+
+        monkeypatch.setenv(EXTENSIONS_ENV, "sandboxes")
+        manager = ExtensionManager()
+        manager.discover()
+        assert TASKS_EXTENSION in manager.host.build().server.extensions

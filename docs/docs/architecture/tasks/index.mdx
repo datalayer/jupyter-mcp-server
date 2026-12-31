@@ -6,13 +6,73 @@ waiting has no way to find out what happened.
 
 A **task** is the protocol's answer. `tools/call` returns a task id
 immediately, the work goes on without the caller, and the client asks for the
-result whenever it likes — from another connection, after a reconnect,
-tomorrow.
+result whenever it likes: from another connection, after a reconnect, tomorrow.
+No request is held open while a cell runs.
 
-## Nothing changes unless you ask
+Tasks are the MCP Tasks extension, `io.modelcontextprotocol/tasks`, served by
+the Tasks extension of [`reactor_mcp_server`](https://github.com/datalayer/reactor)
+(`reactor_mcp_server.extensions.tasks`). This server loads it and says which
+of its tools may be tasks; the protocol is the extension's.
 
-A task is created **only** when the request carries `task` metadata. Without
-it, `tools/call` runs exactly as it always has and returns the tool's output.
+## The tools that may be tasks
+
+| Tool | As a task |
+|---|---|
+| `execute_cell` | optional |
+| `insert_execute_code_cell` | optional |
+| `execute_code` | optional |
+
+*Optional* means a client that speaks tasks gets a task, and any other client
+gets the plain call, exactly as before. A client that does not know what a
+task is never receives one: it would read the task as the tool's output.
+
+## Two ways to ask
+
+The extension has two shapes, and a client gets the one it asked in.
+
+### The extension (protocol revision 2026-07-28)
+
+The client declares the extension, on every request, and the **server**
+decides: a call of a task tool answers a task.
+
+```json
+{
+  "method": "tools/call",
+  "params": {
+    "name": "execute_cell",
+    "arguments": { "cell_index": 3 },
+    "_meta": {
+      "io.modelcontextprotocol/clientCapabilities": {
+        "extensions": { "io.modelcontextprotocol/tasks": {} }
+      }
+    }
+  }
+}
+```
+
+```json
+{
+  "resultType": "task",
+  "taskId": "tsk_9f2c…",
+  "status": "working",
+  "createdAt": "2026-08-28T10:00:00.000Z",
+  "lastUpdatedAt": "2026-08-28T10:00:00.000Z",
+  "ttlMs": 900000,
+  "pollIntervalMs": 1000
+}
+```
+
+| Method | Answers |
+|---|---|
+| `tasks/get` | The task, with its `result` once it ended, its `error` when it failed, its `inputRequests` while it waits for input |
+| `tasks/update` | Takes the responses to a task's input requests |
+| `tasks/cancel` | Stops the work; acknowledged with an empty result |
+
+### Specification 2025-11-25
+
+The **client** asks, with a `task` object in the request. `tools/list` says
+which tools take one (`execution.taskSupport`), and `initialize` advertises
+the `tasks` capability.
 
 ```json
 {
@@ -25,24 +85,54 @@ it, `tools/call` runs exactly as it always has and returns the tool's output.
 }
 ```
 
-The answer is a `CreateTaskResult` rather than the tool's output:
-
 ```json
 {
   "task": {
     "taskId": "tsk_9f2c…",
     "status": "working",
-    "createdAt": "2026-08-28T10:00:00Z",
-    "lastUpdatedAt": "2026-08-28T10:00:00Z",
+    "createdAt": "2026-08-28T10:00:00.000Z",
+    "lastUpdatedAt": "2026-08-28T10:00:00.000Z",
     "ttl": 900000,
     "pollInterval": 1000
   }
 }
 ```
 
-This is why the server never decides for you. A client that has not asked for
-a task does not know what a task id is, and would read that object as the
-tool's output.
+| Method | Answers |
+|---|---|
+| `tasks/get` | One task's status |
+| `tasks/result` | The output, waiting for the end of the task |
+| `tasks/list` | The caller's tasks, newest first |
+| `tasks/cancel` | Stops the work and answers the task |
+
+## Following a long execution
+
+1. Call the tool as above and keep the `taskId`.
+2. Ask `tasks/get` every `pollIntervalMs` (`pollInterval` in 2025-11-25)
+   until the status is terminal. In 2025-11-25, `tasks/result` does the
+   waiting: it answers as soon as the task ends, and asks the client to call
+   again if the task is still running after two minutes.
+3. Read the output: the `result` of `tasks/get`, or the answer of
+   `tasks/result`. It is what the plain call would have answered.
+
+Status is read by asking. No task notification is sent.
+
+## The five states
+
+| Status | Meaning |
+|---|---|
+| `working` | Running now |
+| `input_required` | Waiting on something only a person can give |
+| `completed` | Done; the result is what the call answered |
+| `failed` | The call could not be served; the task carries the error |
+| `cancelled` | Stopped because somebody asked |
+
+The last three are terminal: the record stops changing.
+
+A cell that raises is not a failed task. `execute_cell` answers the error
+among the cell's outputs, and a tool that refuses a call answers a result
+with `isError`: in both cases the task is `completed` and carries what the
+plain call would have answered.
 
 ## A retry is one task
 
@@ -61,206 +151,107 @@ attempt created, rather than starting the work again:
 }
 ```
 
-This matters most exactly when it is hardest to notice: the connection drops
-after the request arrived and before the answer got back. Without a key the
-client retries and gets two ten-minute cells, and pays for both.
+This matters most when it is hardest to notice: the connection drops after
+the request arrived and before the answer got back. Without a key the client
+retries and gets two ten-minute cells.
 
-The same key on a **different** call is refused rather than replayed.
-Answering the first task would hand the client the result of work it did not
-ask for, under an id it believes it just created. The same call written with
-its arguments in another order is still the same call.
-
-A key belongs to a task, so it lives as long as the task does: once a task
-has expired its key is free again. And a call that did not ask for a task is
-not deduplicated — a synchronous call carrying a key is still a synchronous
-call.
-
-## The five states
-
-| Status | Meaning |
-|---|---|
-| `working` | Running now |
-| `input_required` | Waiting on something only a person can give |
-| `completed` | Done; ask `tasks/result` for the output |
-| `failed` | Stopped on an error; `tasks/result` raises it |
-| `cancelled` | Stopped because somebody asked |
-
-The last three are terminal: the record stops changing.
-
-## The four methods
-
-| Method | Answers |
-|---|---|
-| `tasks/get` | One task's status |
-| `tasks/list` | The tasks this server holds, newest first |
-| `tasks/cancel` | Stops the work and answers the task |
-| `tasks/result` | The output, once the task is terminal |
-
-There is no `tasks/update`. A client does not change a task; the server tells
-it through `notifications/tasks/status`.
-
-## A failure is a failed task, not an empty one
-
-A tool that raised ends `failed`, carrying the error, and `tasks/result`
-raises it. `tasks/result` on a task that is still `working` is refused too.
-
-Both refusals exist for the same reason: the alternative is answering with an
-empty result, and a client that reads an empty result as "the tool produced
-nothing" is wrong in a way it cannot detect.
+The same key on a **different** call is refused rather than replayed. The
+same call written with its arguments in another order is still the same call.
+A key lives as long as its task: once the task has expired the key is free
+again. A call that did not become a task is not deduplicated.
 
 ## Cancelling stops the work
 
-`tasks/cancel` does two things, in this order: it interrupts the work, then
-it stops waiting for it.
+`tasks/cancel` does two things, in this order: it interrupts the kernel, then
+it stops waiting for the cell.
 
-The order matters, and so does the first half. Cancelling the coroutine that
-is *waiting* for a cell does not stop the cell — the kernel keeps running it,
-keeps holding the sandbox and keeps costing money, while the task says
-`cancelled` and everybody believes it stopped.
+Cancelling only the wait would leave the kernel running the cell and holding
+its sandbox while the task says `cancelled`. So every loop that waits for a
+cell says how to stop it: `execute_cell` in its streaming and non-streaming
+forms, `insert_execute_code_cell`, and `execute_code`. The interrupt is sent
+from a thread, so the server goes on serving other callers while the kernel
+answers it.
 
-A tool that can actually stop its work says so:
+A tool written for this server does the same with the task it runs as:
 
 ```python
-from jupyter_mcp_server.tasks import register_interrupt
+from reactor_mcp_server.extensions.tasks import current_task
 
-await register_interrupt(kernel.interrupt)
+task = current_task()            # None for a plain call
+if task is not None:
+    task.on_cancel(kernel.interrupt)
 ```
 
-Outside a task this answers `False` and does nothing, which is right: a
-synchronous call has the client on the other end of the connection, and the
-client can drop it.
-
-**Every** loop that waits for a cell registers it — `execute_cell` in both
-its streaming and non-streaming forms, and `execute_code` — so cancelling a
-task that is running a cell stops the cell whichever tool started it.
-
-That is worth stating because it was not true. `execute_cell(stream=True)`
-runs a monitor loop of its own, and it is the documented mode for
-long-running cells, so it is the one most likely to be cancelled: it had
-neither hook while the other loop had both. A test now finds the loops by
-shape rather than by name, so a fourth is covered on the day it is written.
+The waits are woken by the end of the execution, not by a timer: an
+interrupted cell is noticed at once, and so is a cell that finishes.
 
 ## A cancelled task keeps what it produced
 
-`result` arrives whole when the tool returns. That is the right shape for a
-call that finishes and no shape at all for one that does not: cancel a
-ten-minute cell at minute nine and the task is `cancelled` with no result,
-though the cell printed five hundred lines — and those lines are exactly what
-the person who cancelled it wanted to read.
-
-So a tool that produces output as it goes says so:
+Once interrupted, the tool is given two seconds to hand back what the cell
+printed. If it returns in time, the task ends `completed` with the whole
+output, the `KeyboardInterrupt` included. If it does not, the task ends
+`cancelled` and its result is what the cell had printed so far:
 
 ```python
-from jupyter_mcp_server.tasks import record_output
-
-await record_output(outputs_so_far)
+await task.partial({"content": [{"type": "text", "text": "line 1"}]})
 ```
 
-It **replaces** rather than appends: the caller holds the whole list of
-outputs so far, and appending would make every reader deduplicate what it
-reads. Outside a task it answers `False` and does nothing, for the same
-reason `register_interrupt` does.
-
-On cancellation the partial output becomes the result — the task is terminal,
-so `tasks/result` serves it. A task that produced nothing keeps no result:
-an empty list there would read as a measured zero rather than as nothing to
-measure, which is the distinction the two refusals above exist for.
-
-A tool's own result always wins. If the call returned while the cancellation
-was landing, the complete answer is not replaced by the half that was visible
-a moment earlier.
-
-A **failed** task keeps its partial output too, though `tasks/result` raises
-for it: a cell that printed for nine minutes and then raised has the output
-somebody needs in order to see *why*, and discarding it at the moment of
-failure discards the diagnosis.
-
-An interrupt that fails does not stop the cancellation. Half of what the
-client asked for is better than none of it, and the failure is logged at
-error — a kernel that could not be interrupted is a sandbox somebody has to
-go and look at.
+Each call **replaces** the previous one: the tool holds every output so far.
+A cancelled task that printed nothing has no result. An interrupt that could
+not be delivered is not waited for: the task is cancelled at once.
 
 ## Retention
 
-A finished task is kept for its `ttl` — 15 minutes by default, capped at 24
-hours — and is then gone. The `ttl` counts from the moment the work ends, so a
-cell that ran for an hour is still there to be read when it finishes. Asking for an expired task answers **no such task**,
-the same answer as for one that never existed. That is deliberate:
-distinguishing the two would tell a caller that an id they invented happens to
-have existed.
+A finished task is kept for its `ttl`, 15 minutes by default and 24 hours at
+most, and is then gone. The `ttl` counts from the moment the work ends, so a
+cell that ran for an hour is still there to be read when it finishes. Asking
+for an expired task answers **no such task**, the same answer as for one that
+never existed.
 
-A task that is still running never expires. Retention that killed work in
-flight would be a timeout wearing retention's name, and the two are set by
-different people for different reasons.
-
-## Polling, and the notification
-
-Every working task carries a `pollInterval` in milliseconds. Polling is the
-way a client learns a task's state; `notifications/tasks/status` is an
-optimisation on top, sent when a task reaches a terminal state.
-
-Treat the notification as advisory. A session that cannot carry it costs
-latency and nothing else — the task still completes, and the next poll finds
-it. The notification carries the status and never the result: a result can be
-a megabyte of output, and `tasks/result` is where the client decides whether
-it wants it.
+A task that is still running never expires.
 
 ## Where tasks live
 
-By default, in the server process — which for a single-user server is where
-its tasks belong. `JUPYTER_MCP_TASK_STORE_CLASS` names another as
-`module:Class`:
+In the server process, which for a single-user server is where its tasks
+belong. One caller holds 1000 tasks at most: its ended tasks are dropped
+oldest first to make room.
 
-```bash
-export JUPYTER_MCP_TASK_STORE_CLASS=my_package.stores:RedisTaskStore
+A deployment with several processes, or one whose tasks must survive a
+restart, contributes its own store at the extension's contribution point,
+from one of its [extensions](/architecture/extensions):
+
+```python
+from reactor_mcp_server.extensions.tasks import TASK_STORES
+
+class Deployment(JupyterMCPExtension):
+    def contributions(self):
+        return [(TASK_STORES, RedisTaskStore())]
 ```
 
-A store that cannot be imported is a **startup failure**, not a fallback to
-memory. A deployment that asked for durable tasks and silently got in-process
-ones looks healthy right up to the restart that loses them.
-
-A store implements five methods:
+A host keeps one store. A store implements six methods:
 
 ```python
 class TaskStore(Protocol):
     async def create(self, record: TaskRecord) -> TaskRecord: ...
     async def get(self, task_id: str) -> TaskRecord | None: ...
-    async def list(self, *, owner: str, limit: int = 50) -> list[TaskRecord]: ...
     async def update(self, task_id: str, **changes) -> TaskRecord | None: ...
-    async def find_by_key(self, idempotency_key: str, *, owner: str) -> TaskRecord | None: ...
+    async def list(self, owner: Principal, *, limit: int) -> list[TaskRecord]: ...
+    async def find_by_key(self, key: str, owner: Principal) -> TaskRecord | None: ...
+    async def wait(self, task_id: str, timeout: float) -> TaskRecord | None: ...
 ```
 
-`get` and `find_by_key` are both responsible for retention: a task that ended
-longer ago than its `ttl` is answered as absent by each, and freeing the key is what lets a client
-reuse it.
-
-A store keeps two fields of each `TaskRecord` the server uses for
-authorization: `owner`, the creating principal (`Identity.principal()`, user and
-client), and `scopes`, the delegated scopes the task's tool needed. `list`
-answers only the records of `owner`, and `find_by_key` looks up a key within
-`owner` only, so two principals using the same key get two tasks. `owner` is
-a required keyword argument, so a store written for 2.3.6 fails with a
-`TypeError` on its first call. It does not silently serve every principal's
-tasks.
+`get`, `list` and `find_by_key` answer an expired task as absent. `wait`
+answers the task once it is terminal, woken by the update that ends it.
 
 ## Who may see a task
 
-A task answers only to the principal that created it, and only while that
-caller still holds the scopes the task's tool needed. To anyone else,
-`tasks/get`, `tasks/result` and `tasks/cancel` answer **no such task**, the
-same answer as for an expired task, and `tasks/list` leaves the task out.
-Before an idempotency key is looked up or a task is created, the server
-checks the tool's own scope requirement. A replay can't return a result that
-the same `tools/call` would refuse. See [Identity](/security/identity).
+A task answers only to the principal that created it: the subject and the
+client of the verified token. Two agents of one user are two principals. To
+anyone else, `tasks/get`, `tasks/result`, `tasks/update` and `tasks/cancel`
+answer **no such task**, the same answer as for an expired task, and
+`tasks/list` leaves the task out. An idempotency key is looked up within its
+principal only, so two principals using the same key get two tasks.
 
-## An extension, for now
-
-`mcp.types` already defines every shape on this page — `Task`, `TaskStatus`,
-`CreateTaskResult`, the `tasks/*` requests. What the SDK does not yet do is
-*route* the methods, so the server binds them as an extension advertised
-under `io.datalayer/tasks`.
-
-That identifier is one constant. When the SDK routes `tasks/*` itself, the
-binding is removed and nothing else about a task changes — and until then the
-binding will refuse to construct the moment the SDK claims those methods,
-which is the loud way to find out.
+The caller must also still hold the scopes the task's tool needs: a
+credential narrowed since the task was created is told **no such task**. See
+[Identity](/security/identity).

@@ -27,6 +27,8 @@ from jupyter_mcp_server.utils import (
     execute_via_execution_stack_http,
     get_current_notebook_context,
     get_jupyter_ydoc,
+    interrupt_when_cancelled,
+    keep_outputs_so_far,
     loro_room,
     loro_room_notebook,
     read_notebook_file,
@@ -36,6 +38,7 @@ from jupyter_mcp_server.utils import (
     settle_timed_out_execution,
     track_pending_execution,
     wait_for_code_sandbox_idle,
+    wait_for_execution,
     write_notebook_file,
 )
 from jupyter_mcp_server.utils import absolutize_under_root
@@ -631,17 +634,10 @@ class ExecuteCellTool(BaseTool):
                     last_progress_emit = 0.0
                     timed_out = False
 
-                    # How to stop the cell, as opposed to stopping the wait
-                    # for it. This is the *streaming* loop — the documented
-                    # mode for long-running cells, and so the one most likely
-                    # to be cancelled — and it had neither hook while the
-                    # non-streaming loop in `utils` had both.
-                    try:
-                        from jupyter_mcp_server.tasks import register_interrupt
-
-                        await register_interrupt(runner.interrupt)
-                    except Exception as error:  # noqa: BLE001 - never in the way
-                        logger.debug("The interrupt could not be registered: %s", error)
+                    # This is the streaming loop, the mode for long-running
+                    # cells and so the one most likely to be cancelled: it
+                    # says how to stop the cell.
+                    interrupt_when_cancelled(runner)
 
                     # Monitor progress
                     while not execution_task.done():
@@ -666,19 +662,7 @@ class ExecuteCellTool(BaseTool):
                             current_outputs = notebook[cell_index].get("outputs", [])
                             if len(current_outputs) > last_output_count:
                                 last_output_count = len(current_outputs)
-                                # A cell cancelled at minute nine of ten has
-                                # no result and may have printed five hundred
-                                # lines.
-                                try:
-                                    from jupyter_mcp_server.tasks import record_output
-
-                                    await record_output(
-                                        safe_extract_outputs(current_outputs)
-                                    )
-                                except Exception as error:  # noqa: BLE001
-                                    logger.debug(
-                                        "Progress could not be recorded: %s", error
-                                    )
+                                await keep_outputs_so_far(current_outputs)
 
                         except Exception as e:
                             logger.debug("Could not check interim cell outputs: %s", e)
@@ -702,7 +686,7 @@ class ExecuteCellTool(BaseTool):
                         # Do not sleep past the remaining timeout budget (short
                         # timeouts used to wait a full second before re-check).
                         remaining = timeout_seconds - elapsed
-                        await asyncio.sleep(min(1.0, max(remaining, 0.0)))
+                        await wait_for_execution(execution_task, min(1.0, remaining))
 
                     # Wait for the execution to settle before snapshotting. On
                     # timeout the task is not cancelled (see

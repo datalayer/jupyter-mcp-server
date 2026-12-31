@@ -9,18 +9,23 @@ Jupyter MCP Server Layer
 import os
 import hmac
 import re
+from collections.abc import Mapping
+from types import MappingProxyType
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
 from code_sandboxes import CodeSandboxClient
 from fastapi import Request
 from mcp.server import MCPServer
+from mcp.server.auth.middleware.auth_context import AuthContextMiddleware
 from mcp.server.auth.provider import AccessToken
 from mcp.server.mcpserver import Context
 from mcp.server.mcpserver.exceptions import ResourceError, ToolError, UnexpectedToolError
 from mcp.shared.exceptions import MCPError
 from mcp.types import ImageContent, ToolAnnotations
+from mcp.types.version import MODERN_PROTOCOL_VERSIONS
 from pydantic import Field
+from reactor_mcp_server import ProtocolBuild, ToolSpec
 from starlette.applications import Starlette
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.middleware.cors import CORSMiddleware
@@ -35,6 +40,7 @@ from jupyter_mcp_server.capabilities import (
     get_capabilities,
 )
 from jupyter_mcp_server.config import get_config, set_config
+from jupyter_mcp_server.core_tools import TASK_TOOLS
 from jupyter_mcp_server.enroll import auto_enroll_document
 from jupyter_mcp_server.extensions import get_extension_manager
 from jupyter_mcp_server.revalidation import revalidation_extension
@@ -54,7 +60,6 @@ from jupyter_mcp_server.results import (
     SCOPE_PRIVATE,
     audience_annotations,
 )
-from jupyter_mcp_server.tasks import tasks_extension
 from jupyter_mcp_server.hooks import with_hooks
 from jupyter_mcp_server.jupyter_extension.context import get_server_context
 from jupyter_mcp_server.identity import current_identity, identity_from_access_token
@@ -372,6 +377,62 @@ class ScopedMCPServer(MCPServer):
     one class that used to carry them (GHSA-3rmq-4j45-mgfw).
     """
 
+    #: The tools the Tasks extension of this server serves as tasks, by name,
+    #: when tools are put on it after it was made
+    #: (:meth:`~jupyter_mcp_server.extensions.ExtensionManager.register_tools`).
+    #: A server the host builds needs none: its extension read every tool.
+    task_tools: Mapping[str, str] = MappingProxyType({})
+
+    def __init__(self, *arguments, **keywords):
+        super().__init__(*arguments, **keywords)
+        # First, so it is the outermost: the caller's scopes are checked
+        # before the Tasks extension sees a request.
+        self.middleware.append(self._scopes_before_tasks)
+
+    async def _scopes_before_tasks(self, ctx, call_next):
+        """Hold tasks to the caller's delegated scopes (GHSA-gv2m-429j-j3v5).
+
+        The Tasks extension answers a task to the principal that created it,
+        and knows nothing of this server's scopes. Two checks are made before
+        it, each a comparison:
+
+        * a ``tools/call`` the caller's scopes refuse is refused here, before
+          an idempotency key is looked up or a task is created: a replay
+          cannot answer a task for a call that would itself be refused;
+        * a task is answered only to a caller who still holds its tool's
+          scopes. A credential narrowed since is told "no such task", the
+          answer for one that never existed. One read of the store, by id.
+
+        The store is the one of the extension manager's host. A task kept
+        elsewhere is not found here and is left to the extension.
+        """
+        params = ctx.params or {}
+        if ctx.method == "tools/call":
+            name = params.get("name")
+            denied = authz.scope_denial_reason(
+                current_identity(), authz.requirement_for_tool(name, params.get("arguments"))
+            )
+            if denied:
+                logger.warning("Refused tool %r: %s", name, denied)
+                refusal = {
+                    "content": [{"type": "text", "text": f"Not allowed to call {name}: {denied}"}],
+                    "isError": True,
+                }
+                if ctx.protocol_version in MODERN_PROTOCOL_VERSIONS:
+                    # Revision 2026-07-28 tags every result with what it is.
+                    refusal["resultType"] = "complete"
+                return refusal
+        elif ctx.method in _TASK_METHODS:
+            task_id = params.get("taskId")
+            manager = get_extension_manager()
+            store = manager.tasks_protocol.store(ProtocolBuild(host=manager.host, tenant_id=None))
+            record = await store.get(task_id) if isinstance(task_id, str) else None
+            if record is not None and authz.missing_scope(
+                current_identity(), authz.requirement_for_tool(record.tool, None).scopes
+            ):
+                raise MCPError(code=INVALID_PARAMS, message=f"No such task: {task_id}")
+        return await call_next(ctx)
+
     async def list_tools(self, *arguments, **keywords):
         """The tools, in a deterministic order — by name.
 
@@ -463,9 +524,12 @@ class ScopedMCPServer(MCPServer):
         return app
 
 
-def scoped_server(name: str, instructions: str | None) -> ScopedMCPServer:
-    """The ``server_factory`` of the extension manager's host."""
-    return ScopedMCPServer(name=name, version=__version__, instructions=instructions)
+def scoped_server(name: str, instructions: str | None, extensions=()) -> ScopedMCPServer:
+    """The ``server_factory`` of the extension manager's host: a server made
+    with the MCP extensions the host speaks (Tasks among them)."""
+    return ScopedMCPServer(
+        name=name, version=__version__, instructions=instructions, extensions=extensions
+    )
 
 
 class MCPServerWithCORS(ScopedMCPServer):
@@ -500,6 +564,11 @@ class MCPServerWithCORS(ScopedMCPServer):
             from mcp.server.auth.middleware.bearer_auth import BearerAuthBackend
             from starlette.middleware.authentication import AuthenticationMiddleware
 
+            # Inside the authentication, which is added next: the verified
+            # caller is published for the request. A task belongs to the
+            # subject and client of that token, so without it every caller
+            # would be the same one and could read any task.
+            app.add_middleware(AuthContextMiddleware)
             app.add_middleware(
                 AuthenticationMiddleware,
                 backend=BearerAuthBackend(self._token_verifier),
@@ -527,6 +596,23 @@ class MCPServerWithCORS(ScopedMCPServer):
         return app
 
 
+class _InitializeCapabilities:
+    """Add to the answer of ``initialize`` the capabilities an extension is
+    named by in a revision before extensions (``tasks``, in 2025-11-25)."""
+
+    def __init__(self, capabilities) -> None:
+        self._capabilities = dict(capabilities)
+
+    async def __call__(self, ctx, call_next):
+        result = await call_next(ctx)
+        if ctx.method == "initialize" and isinstance(result, dict):
+            result["capabilities"] = {**self._capabilities, **(result.get("capabilities") or {})}
+        return result
+
+
+#: The requests about one task, which a caller must still hold its scopes for.
+_TASK_METHODS = frozenset({"tasks/get", "tasks/result", "tasks/cancel", "tasks/update"})
+
 #: What the server tells a client it is for. Sent in `initialize`, so an agent
 #: reads it before choosing a tool — worth saying what the tools operate on
 #: and what is unusual about them, rather than restating the name.
@@ -552,14 +638,31 @@ INSTRUCTIONS = (
     "to avoid racing the shared active-notebook pointer."
 )
 
+extension_manager = get_extension_manager()
+
+#: What the Tasks extension reads to serve the module server: its host, and
+#: which of its tools may be tasks. The tools are registered below, by
+#: decorators that need the server made first, so each is named here with a
+#: handler that stands for it; a call is served by the tool on the server.
+_MODULE_BUILD = ProtocolBuild(
+    host=extension_manager.host,
+    tenant_id=None,
+    tools=tuple(
+        ToolSpec(name=name, handler=lambda: None, task=mode) for name, mode in TASK_TOOLS.items()
+    ),
+)
+_TASKS = extension_manager.tasks_protocol.extension(_MODULE_BUILD)
+
 mcp = MCPServerWithCORS(
     name="Jupyter MCP Server",
     version=__version__,
     instructions=INSTRUCTIONS,
     # The capability registry, advertised where a client will find it
     # rather than only at `capabilities://`, which a client has to know to
-    # ask for. See `jupyter_mcp_server.capabilities`.
-    extensions=[capabilities_extension(), tasks_extension(), revalidation_extension()],
+    # ask for. See `jupyter_mcp_server.capabilities`. Tasks
+    # (`io.modelcontextprotocol/tasks`) are reactor's, as on every server
+    # the host builds.
+    extensions=[capabilities_extension(), _TASKS, revalidation_extension()],
     # No `middleware=` here on purpose. mcp 2 installs its own
     # `OpenTelemetryMiddleware` by default, which is the span per inbound
     # message — `tools/list`, `tools/call`, the `gen_ai.*` attributes, the
@@ -569,9 +672,16 @@ mcp = MCPServerWithCORS(
     # beside it traces what happens *inside* a call, which the protocol layer
     # cannot see.
 )
+# What the Tasks extension does beside its methods, as the host does for a
+# server it builds: the `task` object of a 2025-11-25 `tools/call`, and the
+# `tasks` capability that revision names in `initialize`.
+extension_manager.tasks_protocol.on_server(mcp, _MODULE_BUILD, _TASKS)
+mcp.task_tools = TASK_TOOLS
+mcp.middleware.append(
+    _InitializeCapabilities(extension_manager.tasks_protocol.capabilities(_MODULE_BUILD))
+)
 notebook_manager = NotebookManager()
 server_context = ServerContext.get_instance()
-extension_manager = get_extension_manager()
 
 
 async def _on_subscribe_resource(ctx, params) -> EmptyResult:
