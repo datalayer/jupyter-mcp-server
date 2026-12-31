@@ -183,6 +183,23 @@ class TestASinkNeverBreaksTheCall:
         assert any(record.levelno >= logging.ERROR for record in caplog.records)
         assert "not recorded" in caplog.text
 
+    def test_a_sink_given_up_on_is_named_at_error(self, monkeypatch, caplog):
+        """The sink is wrapped: without a name of its own the line would point
+        at the wrapper."""
+
+        class HangingSink(RecordingSink):
+            async def on_event(self, event, **details):
+                await asyncio.Event().wait()
+
+        monkeypatch.setattr(audit, "load_sink_class", lambda _path: HangingSink)
+        monkeypatch.setenv(AUDIT_SINK_CLASS_ENV, "my_package.audit:MySink")
+        register_audit_sink()
+        registry = HookRegistry.get_instance()
+        asyncio.run(
+            registry.fire(HookEvent.AFTER_TOOL_CALL, tool_name="read_cell", handler_timeout=0.01)
+        )
+        assert "Audit sink my_package.audit:MySink did not finish after_tool_call" in caplog.text
+
     def test_a_sink_never_propagates_its_errors(self, monkeypatch):
         """Whatever the sink says about itself. `propagate_errors` is the
         registry's escape hatch for handlers that must be fatal, and a sink

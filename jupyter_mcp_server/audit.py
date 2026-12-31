@@ -94,6 +94,9 @@ class _Guarded:
         self._sink = sink
         self._name = name
 
+    def __repr__(self) -> str:
+        return f"Audit sink {self._name}"
+
     async def on_event(self, event: HookEvent, **details: Any) -> None:
         try:
             await self._sink.on_event(event, **details)

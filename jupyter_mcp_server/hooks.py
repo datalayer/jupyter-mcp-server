@@ -14,6 +14,10 @@ import anyio
 
 logger = logging.getLogger(__name__)
 
+#: Seconds each handler has to record a cancelled tool call. That wait is
+#: shielded, so nothing else would end it for a handler that hangs.
+CANCELLED_CALL_HANDLER_TIMEOUT = 5.0
+
 
 class HookEvent(str, Enum):
     BEFORE_TOOL_CALL = "before_tool_call"
@@ -60,17 +64,30 @@ class HookRegistry:
     def unregister(self, handler: HookHandler) -> None:
         self._handlers.remove(handler)
 
-    async def fire(self, event: HookEvent, **kwargs) -> dict:
+    async def fire(
+        self, event: HookEvent, *, handler_timeout: float | None = None, **kwargs
+    ) -> dict:
         """Fire an event to all registered handlers.
 
         Returns a context dict that handlers can write into.
         Pass the returned context to the corresponding AFTER event
         so handlers can correlate before/after pairs.
+
+        A handler still running after ``handler_timeout`` seconds is cancelled
+        and logged, and the next one is called. By default there is no limit.
         """
         ctx = kwargs.pop("context", None) or {}
         for h in self._handlers:
             try:
-                await h.on_event(event, context=ctx, **kwargs)
+                with anyio.move_on_after(handler_timeout) as limit:
+                    await h.on_event(event, context=ctx, **kwargs)
+                if limit.cancelled_caught:
+                    logger.error(
+                        "%s did not finish %s within %g s and was cancelled",
+                        h,
+                        event.value,
+                        handler_timeout,
+                    )
             except Exception:
                 if h.propagate_errors:
                     raise
@@ -96,6 +113,7 @@ def with_hooks(tool_name: str):
                 # Not an Exception, so the handler below never sees it. Shielded:
                 # a request cancelled by the client is an anyio scope, which would
                 # cancel a handler's own awaits before it had recorded the call.
+                # Bounded, so that a handler that hangs does not hold it for ever.
                 with anyio.CancelScope(shield=True):
                     await hooks.fire(
                         HookEvent.AFTER_TOOL_CALL,
@@ -104,6 +122,7 @@ def with_hooks(tool_name: str):
                         result=None,
                         error=e,
                         context=ctx,
+                        handler_timeout=CANCELLED_CALL_HANDLER_TIMEOUT,
                     )
                 raise
             except Exception as e:
