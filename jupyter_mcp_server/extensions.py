@@ -60,7 +60,7 @@ from collections.abc import Iterator, Sequence
 from importlib import metadata
 from typing import Any
 
-from reactor import ReactorExtension
+from reactor import PluginManifest, ReactorExtension
 from reactor_mcp_server import (
     ENTRY_POINT_GROUP,
     McpExtension,
@@ -68,6 +68,10 @@ from reactor_mcp_server import (
     ToolSpec,
 )
 from reactor_mcp_server.extensions import tasks
+
+from jupyter_mcp_server import identity
+from jupyter_mcp_server.__version__ import __version__
+from jupyter_mcp_server.jupyter_extension import authz
 
 logger = logging.getLogger(__name__)
 
@@ -229,6 +233,40 @@ def _scoped_server(name: str, instructions: str | None, extensions: Sequence[Any
     return scoped_server(name, instructions, extensions)
 
 
+def holds_the_scopes_of(record: tasks.TaskRecord) -> bool:
+    """Whether the caller of this request still holds the delegated scopes of
+    the tool a task was made by (GHSA-gv2m-429j-j3v5).
+
+    The guard this server contributes to the Tasks extension
+    (:data:`~reactor_mcp_server.extensions.tasks.TASK_GUARDS`). The extension
+    asks it on the record it has already read — for ``tasks/get``,
+    ``tasks/result``, ``tasks/update`` and ``tasks/cancel``, for each entry
+    of ``tasks/list`` and before each notification of a change of status —
+    and answers "no such task" when it says no. A credential narrowed since
+    the task was made is refused there. Nothing is read or awaited: a caller
+    with full authority, which is every caller but one with a narrowed
+    credential, costs one lookup.
+    """
+    return not authz.missing_scope(
+        identity.current_identity(), authz.requirement_for_tool(record.tool, None).scopes
+    )
+
+
+class TaskScopes(McpExtension):
+    """Holds every task to its tool's delegated scopes, on each server of a
+    host: contributes :func:`holds_the_scopes_of` to the Tasks extension."""
+
+    def manifest(self) -> PluginManifest:
+        return PluginManifest(
+            name="jupyter-mcp-task-scopes",
+            version=__version__,
+            description="A task answers only to a caller who still holds its tool's scopes",
+        )
+
+    def contributions(self) -> Sequence[tuple[Any, Any]]:
+        return ((tasks.TASK_GUARDS, holds_the_scopes_of),)
+
+
 class ExtensionManager:
     """Discover, register and coordinate :class:`JupyterMCPExtension` plugins.
 
@@ -258,6 +296,8 @@ class ExtensionManager:
         # Adding it twice adds it once, so a host that came with it keeps its
         # own settings.
         host.add(tasks.extension())
+        # And each of its tasks held to the delegated scopes of its tool.
+        host.add(TaskScopes())
         self._tasks: tasks.TasksProtocol | None = None
         self._extensions: dict[str, McpExtension] = {}
         self._started = False

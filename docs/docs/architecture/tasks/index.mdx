@@ -118,7 +118,58 @@ the `tasks` capability.
 3. Read the output: the `result` of `tasks/get`, or the answer of
    `tasks/result`. It is what the plain call would have answered.
 
-Status is read by asking. No task notification is sent.
+## Being told when it ends
+
+A client need not ask: the server tells it when a task changes status, and
+asking answers the same.
+
+**The extension (2026-07-28).** Open a `subscriptions/listen` stream that
+names the tasks to follow:
+
+```json
+{
+  "method": "subscriptions/listen",
+  "params": { "notifications": { "taskIds": ["tsk_9f2c…"] } }
+}
+```
+
+The stream is acknowledged with the tasks the caller holds, then carries one
+`notifications/tasks` for the state each task is in now, and one for every
+change of status after that. A notification is the whole task, as `tasks/get`
+answers it, its `result` included once it ended:
+
+```json
+{
+  "method": "notifications/tasks",
+  "params": {
+    "taskId": "tsk_9f2c…",
+    "status": "completed",
+    "result": { "content": [{ "type": "text", "text": "42" }] },
+    "createdAt": "2026-08-28T10:00:00.000Z",
+    "lastUpdatedAt": "2026-08-28T10:10:00.000Z",
+    "ttlMs": 900000,
+    "_meta": { "io.modelcontextprotocol/subscriptionId": 7 }
+  }
+}
+```
+
+Nothing between the call's answer and the listen is missed, since the state a
+task is in is sent when the stream opens. The server closes the stream, with
+its result, once every task it follows has ended. One stream follows 64 tasks
+at most, and one caller holds 16 streams.
+
+**Specification 2025-11-25.** The connection that created a task is sent
+`notifications/tasks/status` at each change of status, with the task as
+`tasks/get` writes it in that revision. Nothing is asked for; the output is
+still read with `tasks/result`.
+
+All six tools tell their end this way: the three execute tools and the three
+reactive runs. A cell that raises ends `completed`, as below, and that is
+what the client is told.
+
+Tasks, and so their notifications, are served by the standalone server
+(streamable HTTP and stdio) and by a server a host builds. The `/mcp`
+endpoint of the Jupyter Server extension answers the plain call.
 
 ## The five states
 
@@ -231,7 +282,9 @@ class Deployment(JupyterMCPExtension):
         return [(TASK_STORES, RedisTaskStore())]
 ```
 
-A host keeps one store. A store implements six methods:
+A host keeps one store, and the one in use is the one the host has now: a
+store contributed after the server was made is where its tasks are kept. A
+store implements six methods:
 
 ```python
 class TaskStore(Protocol):
@@ -256,7 +309,9 @@ answer **no such task**, the same answer as for an expired task, and
 principal only, so two principals using the same key get two tasks.
 
 The caller must also still hold the scopes the task's tool needs: a
-credential narrowed since the task was created is told **no such task**, and
-`tasks/list` no longer names the task. The scopes are checked against the
-store of the server that answers, the module server or one a host built. See
-[Identity](/security/identity).
+credential narrowed since the task was created is told **no such task**,
+`tasks/list` no longer names the task, and a stream that follows it is told
+nothing more of it. This server contributes that check to the extension as a
+guard (`TASK_GUARDS`), so it is made on the record the extension has already
+read: asking for a task reads the store once. It holds on the module server
+and on every server a host builds. See [Identity](/security/identity).

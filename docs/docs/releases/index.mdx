@@ -12,6 +12,26 @@ only. Upgrade with `pip install -U "jupyter-mcp-server>=2"`.
 
 :::
 
+## Next release
+
+**A client is told when a task ends.** The execute tools and the reactive
+runs, called as [tasks](/architecture/tasks), no longer have to be polled. At
+revision 2026-07-28 a client opens a `subscriptions/listen` stream naming its
+`taskIds` and receives `notifications/tasks`, the whole task as `tasks/get`
+answers it, for the state each is in and for every change of status; the
+server closes the stream once they all ended. In specification 2025-11-25 the
+connection that created a task is sent `notifications/tasks/status`. Polling
+answers the same as before. A caller whose credential was narrowed below the
+scopes of a task's tool is told nothing of it.
+
+**Asking for a task reads the store once.** The check that a caller still
+holds the scopes of a task's tool is now a guard this server contributes to
+the Tasks extension (`TASK_GUARDS`), asked on the record the extension has
+read. `tasks/get`, `tasks/result`, `tasks/update` and `tasks/cancel` used to
+read the task a second time for it, and `tasks/list` each of its tasks.
+
+**Requirements.** `reactor_mcp_server>=1.5.15`, `datalayer-reactor>=1.5.15`.
+
 ## Jupyter MCP Server 2.3.14
 
 **Reactive cells.** A new toolset, `reactive`, answers stale kernel state:

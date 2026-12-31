@@ -25,10 +25,10 @@ classifiers = [
 ]
 dependencies = [
     "code-sandboxes>=1.12.7",
-    "datalayer-reactor>=1.5.14",
+    "datalayer-reactor>=1.5.15",
     # The MCP extensions are reactor's: Tasks (io.modelcontextprotocol/tasks)
     # is `reactor_mcp_server.extensions.tasks`.
-    "reactor_mcp_server>=1.5.14",
+    "reactor_mcp_server>=1.5.15",
     # The shared notebooks: Loro rooms (loro-sync) holding the nbformat
     # mapping of nbmodel, reached through jupyter-nbmodel-client.
     "jupyter-nbmodel-client>=1.6.0",
