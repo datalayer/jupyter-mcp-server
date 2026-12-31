@@ -195,10 +195,20 @@ class TestIPythonSyntax:
             ("df?", set(), set()),
             ("df.head??", set(), set()),
             ("if a:\n    %time f()\n    b = 1", {"b"}, {"a"}),
+            ("!pip install \\\n    pandas \\\n    numpy\nimport pandas as pd", {"pd"}, set()),
+            ("!pip install \\\npandas\nx = 1", {"x"}, set()),
+            ("%run train.py \\\n    --epochs 3\nx = 1", {"x"}, set()),
+            ("files = !ls \\\n    -la\nn = len(files)", {"files", "n"}, {"len"}),
+            ("if a:\n    !ls \\\n        -la\n    b = 1", {"b"}, {"a"}),
+            ("!ls \\\n    -la\nr = (a\n     % b)", {"r"}, {"a", "b"}),
         ],
     )
     def test_magics_and_shell_lines_are_stepped_over(self, source, defs, refs):
         assert names(source) == (defs, refs)
+
+    def test_an_error_below_a_continued_command_keeps_its_line(self):
+        found = analyze("!ls \\\n    -la\nx = )")
+        assert found.error and found.error.startswith("line 3")
 
     def test_a_cell_magic_is_opaque(self):
         found = analyze("%%bash\necho $HOME\nx=1")

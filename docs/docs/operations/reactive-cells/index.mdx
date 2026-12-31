@@ -288,8 +288,9 @@ reads `limit`. The annotation of a function's local (`def f(): x: T`) is not
 evaluated by Python and reads nothing; a module or class annotation does.
 
 IPython's own syntax is stepped over: a `%magic` or `!command` line reads and
-defines nothing (a line that continues a Python expression, such as a `%`
-modulo inside brackets, stays Python), `files = !ls` defines `files`, and a cell that starts with a
+defines nothing, nor do the lines a trailing backslash adds to it (a line that
+continues a Python expression, such as a `%` modulo inside brackets, stays
+Python), `files = !ls` defines `files`, and a cell that starts with a
 cell magic (`%%bash`, `%%sql`) is *opaque*: it runs, and nothing is known of
 its names.
 
