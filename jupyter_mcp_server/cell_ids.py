@@ -105,6 +105,10 @@ async def cell_ids(
 
         serverapp = get_server_context().serverapp
         notebook_path, _ = resolve_notebook_path(notebook_manager, notebook_name)
+        if not notebook_path:
+            from jupyter_mcp_server.notebook_manager import NoNotebookInUse  # noqa: PLC0415
+
+            raise NoNotebookInUse(notebook_name)
         # Absolute paths too: one inside the root passes, one outside is
         # refused before the raw open() below (GHSA-fmmw-x8rg-8rwp).
         if serverapp:

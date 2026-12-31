@@ -82,6 +82,117 @@ def failed(outputs: Sequence[Any]) -> bool:
     return False
 
 
+def notebook_in_use(notebook_manager: Any, notebook_name: str | None) -> str:
+    """The name of the notebook a reactive call is about, which is in use.
+
+    The first thing every reactive tool asks, of the notebooks this server
+    holds and of nothing else: a call made before any notebook is used, or
+    with a name no notebook was used under, is told so and what to do, before
+    a lock is taken or a document is looked for. The name is then the one the
+    whole call works on, so a run of several cells stays on its notebook when
+    another client makes another one the current notebook meanwhile.
+
+    Raises:
+        NoNotebookInUse: No notebook is in use, or not the one named.
+    """
+    from jupyter_mcp_server.notebook_manager import NoNotebookInUse  # noqa: PLC0415
+
+    if notebook_manager is None:
+        raise NoNotebookInUse(notebook_name)
+    return notebook_manager.name_in_use(notebook_name)
+
+
+#: What a notebook says its language is when its cells are Python.
+_PYTHON = ("python", "ipython")
+
+
+class Cells(list):
+    """The cells of a notebook, ``(cell_type, id, source)`` each, in order.
+
+    A list, with the language the notebook says it is written in: its
+    metadata is in the document the cells are read from, so knowing it asks
+    nothing more of a server.
+    """
+
+    def __init__(self, cells: Any = (), language: str = "") -> None:
+        super().__init__(cells)
+        #: Lower case; empty when the notebook does not say.
+        self.language = language
+
+
+def language_of(metadata: Any) -> str:
+    """The language a notebook's metadata names, lower case, empty when none.
+
+    ``language_info`` is written by the kernel that ran the notebook, and
+    ``kernelspec`` by the choice of a kernel: the first is read first.
+    """
+    try:
+        metadata = metadata or {}
+        info = metadata.get("language_info") or {}
+        spec = metadata.get("kernelspec") or {}
+        return str(info.get("name") or spec.get("language") or "").strip().lower()
+    except Exception:  # metadata of an unexpected shape says nothing
+        return ""
+
+
+def check_python(cells: Sequence[tuple[str, str, str]]) -> None:
+    """Refuse a notebook written in another language than Python.
+
+    The names a cell defines and reads are read from Python source. Read as
+    Python, R's ``x <- 1`` compares ``x`` with ``-1``: a graph is made, it is
+    wrong, and nothing says so. A notebook that does not name its language
+    is taken as Python.
+    """
+    language = getattr(cells, "language", "")
+    if language and not language.startswith(_PYTHON):
+        raise ReactiveError(
+            f"Reactive cells read Python source, and this notebook says it is written in "
+            f"{language}: what its cells define and read cannot be known. Run its cells "
+            "with execute_cell."
+        )
+
+
+def locate(
+    cells: Sequence[tuple[str, str, str]], cell_index: int | None, cell_id: str | None
+) -> int:
+    """The index of the cell a call names, in the cells it has just read.
+
+    By id when one is given: an id that is not in the notebook is an error
+    naming it, never the index that came with it.
+
+    Raises:
+        UnknownCellId: The id names no cell of the notebook.
+        ValueError: Neither an index nor an id was given.
+    """
+    if cell_id is not None:
+        for index, (_, key, _) in enumerate(cells):
+            if key == cell_id:
+                return index
+        from jupyter_mcp_server.cell_ids import UnknownCellId  # noqa: PLC0415
+
+        raise UnknownCellId(
+            f"No cell {cell_id!r} in this notebook. It was deleted, or it belongs to "
+            "another notebook. reactive_graph lists the id of every code cell."
+        )
+    if cell_index is None:
+        raise ValueError(
+            "Name the cell, by cell_index or by cell_id: reactive_graph lists both for "
+            "every code cell."
+        )
+    return cell_index
+
+
+def out_of_range(index: int, count: int) -> ValueError:
+    """What a cell index beyond the notebook's cells is answered."""
+    if count == 0:
+        return ValueError(
+            f"Cell index {index} is out of range: the notebook has no cell yet. Add one "
+            "with reactive_run_code."
+        )
+    held = "1 cell, cell 0" if count == 1 else f"{count} cells, 0 to {count - 1}"
+    return ValueError(f"Cell index {index} is out of range: the notebook has {held}.")
+
+
 def notebook_and_kernel(notebook_manager: Any, notebook_name: str | None) -> tuple[str, str]:
     """What the ledger keeps a notebook's runs by: its name, and its kernel."""
     name = notebook_name
@@ -114,13 +225,13 @@ async def read_cells(
     contents_manager: Any = None,
     notebook_manager: Any = None,
     notebook_name: str | None = None,
-) -> list[tuple[str, str, str]]:
+) -> Cells:
     """``(cell_type, id, source)`` of every cell of the notebook, in order.
 
     Read where the cell tools read: the shared document when the notebook is
     open in one, the file otherwise, the room connection in ``MCP_SERVER``
     mode. Outputs are not read where the document lets a cell be read
-    without them.
+    without them. The language the notebook names is read with them.
     """
     from jupyter_mcp_server.utils import (
         absolutize_under_root,
@@ -129,20 +240,24 @@ async def read_cells(
         resolve_notebook_path,
     )
 
-    def of_model(model: Any) -> list[tuple[str, str, str]]:
+    def of_model(model: Any) -> Cells:
+        try:
+            language = language_of(model.metadata)
+        except Exception:  # a document without metadata names no language
+            language = ""
         shared = getattr(getattr(model, "_doc", None), "ycells", None)
         if shared is not None:
-            return _triples(shared)
-        return _triples(model[index] for index in range(len(model)))
+            return Cells(_triples(shared), language)
+        return Cells(_triples(model[index] for index in range(len(model))), language)
 
     if mode == ServerMode.JUPYTER_SERVER and contents_manager is not None:
         from jupyter_mcp_server.jupyter_extension.context import get_server_context
 
         notebook_path, _ = resolve_notebook_path(notebook_manager, notebook_name)
         if not notebook_path:
-            raise ValueError(
-                "No active notebook. Use the use_notebook tool to activate a notebook first."
-            )
+            from jupyter_mcp_server.notebook_manager import NoNotebookInUse  # noqa: PLC0415
+
+            raise NoNotebookInUse(notebook_name)
         serverapp = get_server_context().serverapp
         shared_path = notebook_path
         if serverapp and not Path(shared_path).is_absolute():
@@ -155,7 +270,8 @@ async def read_cells(
         )
         if "content" not in held:
             raise ValueError(f"Could not read notebook content from {notebook_path}")
-        return _triples(held["content"].get("cells", []))
+        content = held["content"]
+        return Cells(_triples(content.get("cells", [])), language_of(content.get("metadata")))
     if mode == ServerMode.MCP_SERVER and notebook_manager is not None:
         async with resolve_notebook_connection(notebook_manager, notebook_name) as notebook:
             return of_model(notebook)
@@ -331,7 +447,7 @@ def graph_of(
 def position_of(graph: Graph, cells: Sequence[tuple[str, str, str]], index: int) -> int:
     """The graph position of the cell at a notebook index, a code cell."""
     if not 0 <= index < len(cells):
-        raise ValueError(f"Cell index {index} is out of range. Notebook has {len(cells)} cells.")
+        raise out_of_range(index, len(cells))
     position = graph.position(index)
     if position is None:
         raise ReactiveError(
@@ -365,15 +481,21 @@ def graph_answer(graph: Graph, found: Sequence[State]) -> dict[str, Any]:
 
 
 __all__ = [
+    "Cells",
     "ReactiveError",
     "RunAnswer",
     "cell_id_of",
+    "check_python",
     "code_cells",
     "digest_of",
     "failed",
     "graph_answer",
     "graph_of",
+    "language_of",
+    "locate",
     "notebook_and_kernel",
+    "notebook_in_use",
+    "out_of_range",
     "position_of",
     "read_cells",
     "shape",

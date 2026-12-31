@@ -519,9 +519,6 @@ class TestAReactiveRunAsATask:
         async def cells(notebook_name):
             return list(CELLS)
 
-        async def index(cell_index, cell_id, notebook_name):
-            return cell_index
-
         async def ids(**_):
             return [key for _, key, _ in CELLS]
 
@@ -531,8 +528,8 @@ class TestAReactiveRunAsATask:
             self.broke = False
             return [f"cell {arguments['cell_index']} ran"]
 
+        monkeypatch.setattr(server, "_reactive_notebook", lambda name: name or "nb")
         monkeypatch.setattr(server, "_reactive_cells", cells)
-        monkeypatch.setattr(server, "_reactive_index", index)
         monkeypatch.setattr(server.cell_ids, "cell_ids", ids)
         monkeypatch.setattr(server.ExecuteCellTool, "execute", execute)
         return SimpleNamespace(ran=ran, gate=gate, server=server.mcp)

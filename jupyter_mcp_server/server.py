@@ -2141,9 +2141,18 @@ _REACTIVE_TIMEOUT = (
 )
 
 
-async def _reactive_cells(notebook_name: str | None) -> list[tuple[str, str, str]]:
-    """The notebook's cells, as the reactive tools read them."""
-    return await safe_notebook_operation(
+def _reactive_notebook(notebook_name: str | None) -> str:
+    """The notebook a reactive call works on, by the name it is in use under.
+
+    Asked first by every reactive tool, of what this server holds: a call
+    with no notebook in use is answered what to do before anything is read.
+    """
+    return reactive_tool.notebook_in_use(notebook_manager, notebook_name)
+
+
+async def _reactive_cells(notebook_name: str | None) -> reactive_tool.Cells:
+    """The notebook's cells, as the reactive tools read them: Python ones."""
+    cells = await safe_notebook_operation(
         lambda: reactive_tool.read_cells(
             mode=server_context.mode,
             contents_manager=server_context.contents_manager,
@@ -2151,17 +2160,18 @@ async def _reactive_cells(notebook_name: str | None) -> list[tuple[str, str, str
             notebook_name=notebook_name,
         )
     )
+    reactive_tool.check_python(cells)
+    return cells
 
 
-async def _reactive_index(cell_index: int | None, cell_id: str | None, notebook_name) -> int:
-    return await cell_ids.resolve(
-        cell_index=cell_index,
-        cell_id=cell_id,
-        mode=server_context.mode,
-        contents_manager=server_context.contents_manager,
-        notebook_manager=notebook_manager,
-        notebook_name=notebook_name,
-    )
+def _reactive_index(
+    cells: reactive_tool.Cells, cell_index: int | None, cell_id: str | None
+) -> int:
+    """The index of the cell a call names, found in the cells already read."""
+    index = reactive_tool.locate(cells, cell_index, cell_id)
+    if 0 <= index < len(cells) and cells[index][1]:
+        cell_ids.note_cell(cells[index][1])
+    return index
 
 
 def _reactive_runner(notebook_name, timeout, stream, progress_interval, ctx):
@@ -2206,9 +2216,9 @@ def _reactive_runner(notebook_name, timeout, stream, progress_interval, ctx):
 _reactive_locks: dict[str, asyncio.Lock] = {}
 
 
-def _reactive_lock(notebook_name: str | None) -> asyncio.Lock:
-    name, _ = reactive_tool.notebook_and_kernel(notebook_manager, notebook_name)
-    return _reactive_locks.setdefault(name, asyncio.Lock())
+def _reactive_lock(notebook_name: str) -> asyncio.Lock:
+    """The lock of a notebook in use, by its name."""
+    return _reactive_locks.setdefault(notebook_name, asyncio.Lock())
 
 
 async def _reactive_walk(graph, positions, notebook_name, run_cell):
@@ -2245,16 +2255,30 @@ async def _reactive_walk(graph, positions, notebook_name, run_cell):
     return ran, stopped, stale, images
 
 
-async def _reactive_run(cell_index: int, notebook_name, react: bool, run_cell):
-    """Run a cell and what reads from it; the answer of the two run tools."""
-    cells = await _reactive_cells(notebook_name)
+def _reactive_planned(
+    cells: list[tuple[str, str, str]], cell_index: int, react: bool
+) -> tuple[reactive.Graph, int, list[int]]:
+    """The graph of the cells, where the cell is in it, and what runs after it.
+
+    Raises:
+        ReactiveError: The rules refuse the run, or the cell is not a code cell.
+        ValueError: The notebook has no cell at this index.
+    """
     graph = reactive.build(reactive_tool.code_cells(cells))
     position = reactive_tool.position_of(graph, cells, cell_index)
     if react:
-        plan = graph.plan(position)
-    else:
-        graph.check({position})
-        plan = []
+        return graph, position, graph.plan(position)
+    graph.check({position})
+    return graph, position, []
+
+
+async def _reactive_run(planned, cell_index: int, notebook_name, react: bool, run_cell):
+    """Run a cell and what reads from it; the answer of the two run tools.
+
+    Args:
+        planned: What `_reactive_planned` made of the cells the call read.
+    """
+    graph, position, plan = planned
     ran, stopped, stale, images = await _reactive_walk(
         graph, [position, *plan], notebook_name, run_cell
     )
@@ -2365,21 +2389,19 @@ async def reactive_run_cell(
     cell that ran after it, and `stale`, the cells whose output still does
     not hold.
     """
+    notebook_name = _reactive_notebook(notebook_name)
     async with _reactive_lock(notebook_name):
-        cell_index = await _reactive_index(cell_index, cell_id, notebook_name)
-        if cell_source is not None:
-            # Checked with the new source before it is written: a source the
+        # One read of the notebook: the cell is found in it, by its id or its
+        # index, and the run is planned on it.
+        cells = await _reactive_cells(notebook_name)
+        cell_index = _reactive_index(cells, cell_index, cell_id)
+        if cell_source is not None and 0 <= cell_index < len(cells):
+            # Planned with the new source before it is written: a source the
             # rules refuse is not left in the notebook by a call that then fails.
-            cells = await _reactive_cells(notebook_name)
-            if 0 <= cell_index < len(cells):
-                kind, key, _ = cells[cell_index]
-                cells[cell_index] = (kind, key, cell_source)
-            graph = reactive.build(reactive_tool.code_cells(cells))
-            position = reactive_tool.position_of(graph, cells, cell_index)
-            if react:
-                graph.plan(position)
-            else:
-                graph.check({position})
+            kind, key, _ = cells[cell_index]
+            cells[cell_index] = (kind, key, cell_source)
+        planned = _reactive_planned(cells, cell_index, react)
+        if cell_source is not None:
             await safe_notebook_operation(
                 lambda: OverwriteCellSourceTool().execute(
                     mode=server_context.mode,
@@ -2393,6 +2415,7 @@ async def reactive_run_cell(
                 )
             )
         return await _reactive_run(
+            planned,
             cell_index,
             notebook_name,
             react,
@@ -2438,20 +2461,20 @@ async def reactive_run_code(
     inserted. The answer names the new cell (`cell_index`, `cell_id`): use
     them with reactive_run_cell to change it later.
     """
+    notebook_name = _reactive_notebook(notebook_name)
+    if not code.strip():
+        raise ValueError("The code is empty: there is nothing to insert or to run.")
     async with _reactive_lock(notebook_name):
         cells = await _reactive_cells(notebook_name)
         at = len(cells) if cell_index == -1 else cell_index
         if at > len(cells):
             raise ValueError(
-                f"Cell index {cell_index} is out of range. Notebook has {len(cells)} cells."
+                f"Cell index {cell_index} is out of range: the notebook has {len(cells)} "
+                f"cell{'s' if len(cells) != 1 else ''}, so a cell is inserted at 0 to "
+                f"{len(cells)}, or appended with -1."
             )
-        planned = [*cells[:at], ("code", "", code), *cells[at:]]
-        graph = reactive.build(reactive_tool.code_cells(planned))
-        position = reactive_tool.position_of(graph, planned, at)
-        if react:
-            graph.plan(position)
-        else:
-            graph.check({position})
+        # Refused here, before anything is inserted, if the rules refuse it.
+        _reactive_planned([*cells[:at], ("code", "", code), *cells[at:]], at, react)
         inserted = await safe_notebook_operation(
             lambda: InsertCellTool().execute(
                 mode=server_context.mode,
@@ -2469,7 +2492,10 @@ async def reactive_run_code(
             match = re.search(r"Cell inserted successfully at index (-?\d+)", inserted)
             if match:
                 at = int(match.group(1))
+        # Read again: the cell has the id the notebook gave it, which is what
+        # the run finds it by.
         return await _reactive_run(
+            _reactive_planned(await _reactive_cells(notebook_name), at, react),
             at,
             notebook_name,
             react,
@@ -2514,6 +2540,7 @@ async def reactive_run_stale(
     failed. The run stops at the first cell that fails. The answer lists
     what ran in `ran` and what is still stale in `stale`.
     """
+    notebook_name = _reactive_notebook(notebook_name)
     async with _reactive_lock(notebook_name):
         cells = await _reactive_cells(notebook_name)
         name, kernel = reactive_tool.notebook_and_kernel(notebook_manager, notebook_name)
@@ -2523,9 +2550,19 @@ async def reactive_run_stale(
             wanted.add(reactive.NOT_RUN)
         targets = {position for position, state in enumerate(found) if state.status in wanted}
         if not targets:
-            return reactive_tool.RunAnswer(
-                {"ran": [], "stale": [], "message": "No cell is stale: nothing was run."}
-            )
+            if not graph.cells:
+                message = (
+                    "The notebook has no code cell: nothing was run. Add one with "
+                    "reactive_run_code."
+                )
+            elif not include_not_run and any(state.status == reactive.NOT_RUN for state in found):
+                message = (
+                    "No cell is stale: nothing was run. The cells that have not run on "
+                    "this kernel are not stale: include_not_run runs them."
+                )
+            else:
+                message = "No cell is stale: nothing was run."
+            return reactive_tool.RunAnswer({"ran": [], "stale": [], "message": message})
         graph.check(targets)
         order = graph.ordered(targets)
         ran, stopped, stale, images = await _reactive_walk(
@@ -2576,16 +2613,16 @@ async def reactive_plan(
     what a change to it drags along. Refused for the reasons
     reactive_run_cell would refuse the run.
     """
-    cell_index = await _reactive_index(cell_index, cell_id, notebook_name)
+    notebook_name = _reactive_notebook(notebook_name)
     cells = await _reactive_cells(notebook_name)
-    graph = reactive.build(reactive_tool.code_cells(cells))
-    position = reactive_tool.position_of(graph, cells, cell_index)
+    cell_index = _reactive_index(cells, cell_index, cell_id)
+    graph, _, plan = _reactive_planned(cells, cell_index, True)
     return {
         "cell_index": cell_index,
         "cell_id": cells[cell_index][1],
         "plan": [
             {"cell_index": graph.cells[after].index, "cell_id": cells[graph.cells[after].index][1]}
-            for after in graph.plan(position)
+            for after in plan
         ],
     }
 
@@ -2612,6 +2649,7 @@ async def reactive_graph(
     the `reason`. Also the `conflicts` (a name two cells define) and the
     `cycles`, which is what to read when a run was refused. Runs nothing.
     """
+    notebook_name = _reactive_notebook(notebook_name)
     cells = await _reactive_cells(notebook_name)
     name, kernel = reactive_tool.notebook_and_kernel(notebook_manager, notebook_name)
     return reactive_tool.graph_answer(*reactive_tool.graph_of(cells, name, kernel))
@@ -2644,9 +2682,10 @@ async def reactive_remove_cell(
     nothing is run. The cells that read one of those names, which no other
     cell defines, are listed in `orphans` and read as stale from then on.
     """
+    notebook_name = _reactive_notebook(notebook_name)
     async with _reactive_lock(notebook_name):
-        cell_index = await _reactive_index(cell_index, cell_id, notebook_name)
         cells = await _reactive_cells(notebook_name)
+        cell_index = _reactive_index(cells, cell_index, cell_id)
         graph = reactive.build(reactive_tool.code_cells(cells))
         position = reactive_tool.position_of(graph, cells, cell_index)
         defined = graph.cells[position].analysis.defs
