@@ -88,6 +88,30 @@ class TestConfigurableTimeout:
         )
         assert stub_jupyter_mcp_tools[0]["wait_timeout"] == 44
 
+    @pytest.mark.asyncio
+    async def test_the_registered_tools_listing_uses_the_configured_timeout(
+        self, clean_config, stub_jupyter_mcp_tools, monkeypatch
+    ):
+        """`get_registered_tools` (the `/mcp/tools/list` route) waits the configured
+        time too: without it the library's own thirty seconds applied, and a
+        server with no JupyterLab frontend answered after half a minute."""
+        from jupyter_mcp_server import tool_cache
+        from jupyter_mcp_server.server import get_registered_tools, server_context
+        from jupyter_mcp_server.tools import ServerMode
+
+        monkeypatch.setattr(tool_cache, "_global_tool_cache", None, raising=False)
+        monkeypatch.setattr(server_context.__class__, "_mode", ServerMode.JUPYTER_SERVER)
+        monkeypatch.setattr(server_context.__class__, "_initialized", True)
+        config = set_config(
+            jupyterlab=True, code_sandbox_url=BASE_URL, jupyter_mcp_tools_timeout=7
+        )
+        config.allowed_jupyter_mcp_tools = "notebook_run-all-cells"
+
+        await get_registered_tools()
+
+        assert [call["wait_timeout"] for call in stub_jupyter_mcp_tools] == [7]
+
+
 
 class TestEmptyListKeepsRouting:
     """An empty tools/list answer must not wipe known routing names."""

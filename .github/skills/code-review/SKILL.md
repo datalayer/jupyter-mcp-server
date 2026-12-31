@@ -133,7 +133,7 @@ fails silently:
 ## Before approving
 
 ```bash
-make test-mcp-server      # ~15 minutes; do not cancel
+make test                 # every test once, both server modes, in parallel; a few minutes
 make test-extensions      # seconds
 .github/workflows/lint.sh # ruff, mypy, mdformat, pyproject validation
 ```

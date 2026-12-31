@@ -2206,6 +2206,19 @@ async def jupyter_cite(
 # Helper Functions for Extension.
 
 
+async def _fetch_jupyter_mcp_tools(**kwargs):
+    """Ask jupyter-mcp-tools for the JupyterLab commands, for the configured time at most.
+
+    Without the configured timeout the library waits thirty seconds for a
+    JupyterLab frontend, and a server with no frontend loaded has none to
+    wait for. Defined at module level: the tool cache shares one in-flight
+    fetch between concurrent callers of one function.
+    """
+    from jupyter_mcp_tools import get_tools
+
+    return await get_tools(wait_timeout=get_config().jupyter_mcp_tools_timeout, **kwargs)
+
+
 async def get_registered_tools():
     """
     Get list of all registered MCP tools with their metadata.
@@ -2242,8 +2255,6 @@ async def get_registered_tools():
 
             # Get tools from jupyter-mcp-tools extension with caching
             try:
-                from jupyter_mcp_tools import get_tools
-
                 from jupyter_mcp_server.tool_cache import get_tool_cache
 
                 # Get the base_url and token from the extension context, which is the object
@@ -2284,7 +2295,7 @@ async def get_registered_tools():
                         token=token,
                         query=search_query,
                         enabled_only=False,
-                        fetch_func=get_tools,  # Pass the actual get_tools function for cache misses
+                        fetch_func=_fetch_jupyter_mcp_tools,
                     )
                     logger.info(f"Query returned {len(tools_data)} tools (from cache or fresh)")
 

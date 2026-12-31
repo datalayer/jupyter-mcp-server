@@ -81,6 +81,7 @@ test = [
     "pytest>=7.0",
     "pytest-asyncio",
     "pytest-timeout>=2.1.2",
+    "pytest-xdist>=3.5",
     "jupyterlab",
     "pillow>=10.0.0"
 ]

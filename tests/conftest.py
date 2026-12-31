@@ -14,11 +14,13 @@ This module provides:
 - JUPYTER_TOKEN: Authentication token for Jupyter API
 """
 
+import contextlib
 import logging
 import os
 import shutil
 import socket
 import subprocess
+import tempfile
 import time
 import uuid
 from http import HTTPStatus
@@ -31,6 +33,20 @@ import requests
 from requests.exceptions import ConnectionError
 
 JUPYTER_TOKEN = "MY_TOKEN"
+
+#: Options of every Jupyter server a fixture starts.
+#:
+#: ``port_retries=0``: a Jupyter server whose port is taken moves to the next
+#: one by itself, and the fixture would then wait for a server that listens
+#: elsewhere. With no retry it exits, and ``_start_server`` starts it again on
+#: a new port.
+JUPYTER_TEST_OPTIONS = ("--ServerApp.port_retries=0",)
+
+#: Seconds the extension waits for the JupyterLab frontend to list its tools.
+#: No frontend is loaded in these tests, so every ``tools/list`` waits the
+#: whole time, and an MCP client lists the tools once per session: with the
+#: default of 5 each test of the extension spent five seconds waiting.
+JUPYTER_MCP_TOOLS_TIMEOUT = 1
 
 #: The notebooks that ship with the repo, copied into each server's own root.
 CONTENT_SOURCE = Path("dev/content")
@@ -80,77 +96,36 @@ TEST_MCP_SERVER = os.environ.get("TEST_MCP_SERVER", "true").lower() == "true"
 TEST_JUPYTER_SERVER = os.environ.get("TEST_JUPYTER_SERVER", "true").lower() == "true"
 
 
-def _start_server(
-    name: str,
-    host: str,
-    port: int,
-    command: list,
-    readiness_endpoint: str,
-    max_retries: int = 5,
-    extra_env: dict | None = None,
-    stderr_file: str | None = None,
-):
-    """A Helper that starts a web server as a python subprocess and wait until it's ready to accept connections
+#: How long a server may take to answer its readiness endpoint. A loaded CI
+#: runner has taken more than ten seconds to import the server; the wait ends
+#: as soon as the server answers, so a generous bound costs nothing.
+SERVER_START_TIMEOUT = 90.0
 
-    This method can be used to start both Jupyter and Jupyter MCP servers
+#: How often the readiness endpoint is asked.
+SERVER_POLL_INTERVAL = 0.05
 
-    Uses subprocess.DEVNULL to prevent pipe blocking issues with verbose output.
-    When *extra_env* is provided the subprocess inherits ``os.environ`` merged
-    with those extra variables (without polluting the parent process).
-    When *stderr_file* is provided, stderr is captured to that file for diagnostics.
-    """
-    _log_prefix = name
-    url = f"http://{host}:{port}"
-    url_readiness = f"{url}{readiness_endpoint}"
-    logging.info(f"{_log_prefix}: starting ...")
-    logging.info(f"{_log_prefix}: command: {' '.join(command)}")
+#: How many ports are tried when a server exits before it is ready: a port
+#: found free can be taken by another process before the server binds it.
+SERVER_PORT_ATTEMPTS = 3
 
-    env = {**os.environ, **extra_env} if extra_env else None
 
-    # Use DEVNULL to prevent any pipe blocking issues.
-    # When stderr_file is set, capture stderr for diagnostics instead.
-    stderr_fh = None
-    if stderr_file:
-        stderr_fh = open(stderr_file, "w")
-    p_serv = subprocess.Popen(
-        command,
-        stdout=subprocess.DEVNULL,
-        stderr=stderr_fh or subprocess.DEVNULL,
-        env=env,
-    )
-    _log_prefix = f"{_log_prefix} [{p_serv.pid}]"
+def _stderr_tail(path: str, lines: int = 40) -> str:
+    """The last lines a server wrote to its stderr, for a failure message."""
+    try:
+        with open(path, errors="replace") as f:
+            content = f.read().strip()
+    except OSError:
+        return "(stderr could not be read)"
+    if not content:
+        return "(the server wrote nothing to stderr)"
+    return "\n".join(content.splitlines()[-lines:])
 
-    while max_retries > 0:
-        # Check if process died
-        poll_result = p_serv.poll()
-        if poll_result is not None:
-            logging.error(f"{_log_prefix}: process died with exit code {poll_result}")
-            pytest.fail(
-                f"{name} failed to start (exit code {poll_result}). Check if port {port} is available."
-            )
 
-        try:
-            response = requests.get(url_readiness, timeout=10)
-            if response is not None and response.status_code == HTTPStatus.OK:
-                logging.info(f"{_log_prefix}: started ({url})!")
-                yield url
-                break
-        except (ConnectionError, requests.exceptions.Timeout):
-            logging.debug(f"{_log_prefix}: waiting to accept connections [{max_retries}]")
-            time.sleep(2)
-            max_retries -= 1
-
-    if not max_retries:
-        logging.error(
-            f"{_log_prefix}: fail to start after retries. Check if port {port} is available."
-        )
-        pytest.fail(
-            f"{name} failed to start after max retries. Port {port} may be in use or server crashed."
-        )
-    logging.debug(f"{_log_prefix}: stopping ...")
+def _stop_server(p_serv, _log_prefix: str) -> None:
+    """Terminate a server process, killing it when it does not stop."""
     try:
         p_serv.terminate()
-        p_serv.wait(timeout=5)  # Reduced timeout for faster cleanup
+        p_serv.wait(timeout=5)
         logging.info(f"{_log_prefix}: stopped")
     except subprocess.TimeoutExpired:
         logging.warning(f"{_log_prefix}: terminate timeout, forcing kill")
@@ -161,18 +136,115 @@ def _start_server(
             logging.error(f"{_log_prefix}: kill timeout, process may be stuck")
     except Exception as e:
         logging.error(f"{_log_prefix}: error during shutdown: {e}")
+
+
+def _start_server(
+    name: str,
+    host: str,
+    port: int,
+    command: list,
+    readiness_endpoint: str,
+    extra_env: dict | None = None,
+    stderr_file: str | None = None,
+    timeout: float = SERVER_START_TIMEOUT,
+):
+    """Start a web server as a subprocess, yield its URL once it is ready, stop it after.
+
+    Used for both the Jupyter servers and the Jupyter MCP servers.
+
+    The readiness endpoint is asked every few hundredths of a second, so the
+    wait is the server's own start-up time and nothing more.
+
+    *port* was found free by the caller, and may be taken before the server
+    binds it. A server that exits before it is ready is started again on a new
+    port: every argument of *command* equal to the port is replaced. The URL
+    yielded is the one of the server that started.
+
+    Stdout is discarded so a verbose server cannot block on a full pipe.
+    Stderr goes to a file (*stderr_file*, or a temporary one) and its last
+    lines are part of the failure message when the server does not start.
+    When *extra_env* is provided the subprocess inherits ``os.environ`` merged
+    with those extra variables (without polluting the parent process).
+    """
+    logging.info(f"{name}: starting ...")
+    env = {**os.environ, **extra_env} if extra_env else None
+
+    own_stderr = stderr_file is None
+    if own_stderr:
+        handle, stderr_file = tempfile.mkstemp(prefix="server-stderr-", suffix=".log")
+        os.close(handle)
+
+    p_serv = None
+    url = None
+    failure = None
+    try:
+        for attempt in range(1, SERVER_PORT_ATTEMPTS + 1):
+            url = f"http://{host}:{port}"
+            url_readiness = f"{url}{readiness_endpoint}"
+            logging.info(f"{name}: command: {' '.join(command)}")
+            with open(stderr_file, "w") as stderr_fh:
+                p_serv = subprocess.Popen(
+                    command,
+                    stdout=subprocess.DEVNULL,
+                    stderr=stderr_fh,
+                    env=env,
+                )
+            _log_prefix = f"{name} [{p_serv.pid}]"
+            started = time.monotonic()
+            deadline = started + timeout
+            ready = False
+            exit_code = None
+            while time.monotonic() < deadline:
+                exit_code = p_serv.poll()
+                if exit_code is not None:
+                    break
+                try:
+                    response = requests.get(url_readiness, timeout=2)
+                    if response.status_code == HTTPStatus.OK:
+                        ready = True
+                        break
+                except (ConnectionError, requests.exceptions.Timeout):
+                    pass
+                time.sleep(SERVER_POLL_INTERVAL)
+            if ready:
+                logging.info(
+                    f"{_log_prefix}: started ({url}) in {time.monotonic() - started:.1f}s"
+                )
+                break
+            tail = _stderr_tail(stderr_file)
+            if exit_code is None:
+                _stop_server(p_serv, _log_prefix)
+                failure = (
+                    f"{name} did not answer {url_readiness} within {timeout:.0f}s.\n"
+                    f"Its stderr:\n{tail}"
+                )
+                break
+            failure = (
+                f"{name} exited with code {exit_code} before it was ready "
+                f"(port {port}, attempt {attempt} of {SERVER_PORT_ATTEMPTS}).\n"
+                f"Its stderr:\n{tail}"
+            )
+            logging.error(f"{_log_prefix}: {failure}")
+            new_port = _find_free_port()
+            command = [str(new_port) if part == str(port) else part for part in command]
+            port = new_port
+        else:
+            ready = False
+
+        if not ready:
+            pytest.fail(failure)
+
+        try:
+            yield url
+        finally:
+            logging.debug(f"{_log_prefix}: stopping ...")
+            _stop_server(p_serv, _log_prefix)
+            for line in _stderr_tail(stderr_file, lines=50).splitlines():
+                logging.debug(f"{_log_prefix} stderr: {line}")
     finally:
-        if stderr_fh:
-            stderr_fh.close()
-            # Dump captured stderr to the test log for diagnostics
-            try:
-                with open(stderr_file) as f:
-                    content = f.read().strip()
-                if content:
-                    for line in content.splitlines()[:50]:
-                        logging.info(f"{_log_prefix} stderr: {line}")
-            except Exception:
-                pass
+        if own_stderr:
+            with contextlib.suppress(OSError):
+                os.unlink(stderr_file)
 
 
 @pytest.fixture(scope="session")
@@ -238,9 +310,9 @@ def jupyter_server(content_roots):
             "--ServerApp.root_dir",
             str(content_roots["jupyter_server"]),
             "--no-browser",
+            *JUPYTER_TEST_OPTIONS,
         ],
         readiness_endpoint="/api",
-        max_retries=10,
     )
 
 
@@ -263,8 +335,11 @@ def _jupyter_extension_command(host, port, root_dir, otel_file=""):
         "--ServerApp.root_dir",
         str(root_dir),
         "--no-browser",
+        *JUPYTER_TEST_OPTIONS,
         "--ServerApp.jpserver_extensions",
         '{"jupyter_mcp_server": True}',
+        "--JupyterMCPServerExtensionApp.jupyter_mcp_tools_timeout",
+        str(JUPYTER_MCP_TOOLS_TIMEOUT),
     ]
     if otel_file:
         cmd += ["--JupyterMCPServerExtensionApp.otel_file", otel_file]
@@ -363,7 +438,6 @@ def jupyter_server_with_extension(content_roots):
             host, port, content_roots["jupyter_server_with_extension"]
         ),
         readiness_endpoint="/api",
-        max_retries=10,
     )
 
 
@@ -514,7 +588,6 @@ def jupyter_server_with_extension_otel(otel_spans_file, tmp_path_factory, conten
             otel_file=otel_spans_file,
         ),
         readiness_endpoint="/api",
-        max_retries=10,
         stderr_file=stderr_log,
     )
 
@@ -585,9 +658,9 @@ def jupyter_server_password(jupyter_password_root_dir):
             "--ip", host,
             "--ServerApp.root_dir", str(jupyter_password_root_dir),
             "--no-browser",
+            *JUPYTER_TEST_OPTIONS,
         ],
         readiness_endpoint="/login",
-        max_retries=10,
     )
 
 
@@ -686,9 +759,9 @@ def jupyter_server_short_cookie(jupyter_short_cookie_root_dir, tmp_path_factory)
             "--ip", host,
             "--ServerApp.root_dir", str(jupyter_short_cookie_root_dir),
             "--no-browser",
+            *JUPYTER_TEST_OPTIONS,
         ],
         readiness_endpoint="/login",
-        max_retries=10,
         extra_env={"JUPYTER_CONFIG_DIR": str(config_dir)},
     )
 

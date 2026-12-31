@@ -23,11 +23,21 @@ install:
 dev:
 	pip install ".[test,lint,typing]"
 
-test: ## run the unit tests
-	git checkout ./dev/content && \
+# The tests run in parallel, one worker a CPU, and the tests of one file stay
+# on one worker: a worker starts the Jupyter servers its files need, each on
+# its own port with its own copy of the notebooks, so no worker shares a
+# server, a port or a file with another. `make test PYTEST_PARALLEL=` runs
+# them in one process, with the live log.
+PYTEST_PARALLEL ?= -n auto --dist loadfile
+# The slowest tests are listed at the end of each run.
+PYTEST_DURATIONS ?= --durations=40
+
+test: ## run the tests once, in both server modes, in parallel
+	@# Every test runs once: the tests that need no server, and the tests of
+	@# a server in each mode it has (standalone MCP server, Jupyter extension).
 	TEST_MCP_SERVER=true \
 	TEST_JUPYTER_SERVER=true \
-	pytest
+	pytest $(PYTEST_PARALLEL) $(PYTEST_DURATIONS)
 
 test-extensions: ## run the unit tests of the extensions under extensions/
 	@# Their own tests, run on their own. A bare `pytest` collects them too,
@@ -42,17 +52,15 @@ test-examples: ## run the tests of the examples under examples/
 	@# dependencies: `pip install -r examples/cli/requirements.txt`.
 	pytest examples
 
-test-mcp-server: ## run the unit tests for mcp server
-	git checkout ./dev/content && \
+test-mcp-server: ## run the tests with the standalone MCP server only
 	TEST_MCP_SERVER=true \
 	TEST_JUPYTER_SERVER=false \
-	pytest
+	pytest $(PYTEST_PARALLEL) $(PYTEST_DURATIONS)
 
-test-jupyter-server: ## run the unit tests for jupyter server
-	git checkout ./dev/content && \
+test-jupyter-server: ## run the tests with the Jupyter extension only
 	TEST_MCP_SERVER=false \
 	TEST_JUPYTER_SERVER=true \
-	pytest
+	pytest $(PYTEST_PARALLEL) $(PYTEST_DURATIONS)
 
 test-integration: ## run the integration tests
 	hatch test
