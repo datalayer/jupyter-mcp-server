@@ -12,6 +12,17 @@ only. Upgrade with `pip install -U "jupyter-mcp-server>=2"`.
 
 :::
 
+## Next release
+
+**`download_file` returns 256 KiB by default.** The default `max_bytes` was
+1 MB, more text than most model contexts take in one answer, and base64 adds
+a third. Pass `max_bytes`, up to 10 MB, for a larger file (#580).
+
+**`download_file` and `list_files` no longer block the server in standalone
+mode.** In `MCP_SERVER` mode they read through blocking HTTP calls, made on
+the event loop: a large download or a deep listing held every other request
+until it finished. They now run in a worker thread (#580).
+
 ## Jupyter MCP Server 2.3.15
 
 **A client is told when a task ends.** The execute tools and the reactive
