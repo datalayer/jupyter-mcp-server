@@ -12,6 +12,16 @@ only. Upgrade with `pip install -U "jupyter-mcp-server>=2"`.
 
 :::
 
+## Next release
+
+**`jupyter_cite` cites the open notebook in standalone mode too.** In
+`MCP_SERVER` mode the prompt read the saved file through the Contents API
+first, so a citation right after `insert_cell` or an edit showed the cells as
+they were before it. It now reads the open notebook, as it does in
+`JUPYTER_SERVER` mode since 2.3.13. A notebook whose connection cannot be
+opened is an error, as it is for `read_cell`, and no longer a citation of the
+saved file.
+
 ## Jupyter MCP Server 2.3.16
 
 **`download_file` returns 256 KiB by default.** The default `max_bytes` was

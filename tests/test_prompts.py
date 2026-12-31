@@ -47,3 +47,20 @@ async def test_jupyter_cite(mcp_client_parametrized: MCPClient):
         assert (
             "# A New Notebook" in response[0]
         ), "Cell 0 of new notebook should contain A New Notebook"
+
+
+@pytest.mark.asyncio
+@timeout_wrapper(60)
+async def test_jupyter_cite_sees_an_unsaved_cell(mcp_client_parametrized: MCPClient):
+    """A cell is cited as it stands in the open notebook, without waiting for
+    the autosave to write it to the file."""
+    async with mcp_client_parametrized as mcp_client:
+        await mcp_client.use_notebook("new", "new.ipynb")
+        await mcp_client.insert_cell(0, "markdown", "JUST_INSERTED")
+        try:
+            response = await mcp_client.jupyter_cite(
+                prompt="", cell_indices="0", notebook_name="new"
+            )
+        finally:
+            await mcp_client.delete_cell([0])
+        assert "JUST_INSERTED" in response[0], "The inserted cell should be cited"
