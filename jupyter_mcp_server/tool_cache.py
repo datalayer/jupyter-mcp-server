@@ -73,19 +73,24 @@ class ToolCache:
         """Fetch fresh data and store it. Only replaces the entry on success."""
         try:
             logger.info(f"Fetching fresh tools from jupyter-mcp-tools (query: '{query}')")
-            fresh_data = await fetch_func(
-                base_url=base_url, token=token, query=query, enabled_only=enabled_only
-            )
-            # jupyter-mcp-tools returns [] rather than raising for an HTTP 503, a
-            # timeout or a connection error, so an empty result says no more than the
-            # failed refresh below does, and gets the same answer.
+            try:
+                fresh_data = await fetch_func(
+                    base_url=base_url, token=token, query=query, enabled_only=enabled_only
+                )
+            except Exception as e:
+                # The shared fetch can outlive every caller waiting on it.
+                logger.error(f"Failed to fetch tools from jupyter-mcp-tools: {e}")
+                fresh_data = []
+
+            # jupyter-mcp-tools also returns [] for HTTP 503, timeouts and
+            # connection errors. Serve stale tools without renewing their TTL.
             if not fresh_data:
                 async with self._lock:
                     entry = self._cache.get(cache_key)
                 if entry is not None:
                     logger.warning(
                         f"Serving stale tools for {cache_key} "
-                        f"(age: {time.time() - entry.timestamp:.1f}s) after an empty refresh"
+                        f"(age: {time.time() - entry.timestamp:.1f}s) after a failed refresh"
                     )
                     return entry.data
                 logger.debug(f"Not caching empty tool list for key {cache_key}")
@@ -156,27 +161,8 @@ class ToolCache:
                 )
                 self._inflight[inflight_key] = task
 
-        try:
-            # Shielded: the task is shared, so letting this caller's cancellation
-            # reach it would abort the fetch for everyone else waiting on it. A
-            # cancelled caller still raises CancelledError, it just no longer takes
-            # the other callers down with it.
-            return await asyncio.shield(task)
-        except Exception as e:
-            logger.error(f"Failed to fetch tools from jupyter-mcp-tools: {e}")
-            # Serve the stale entry rather than dropping every tool because one
-            # refresh failed. A failed fetch is expected when the JupyterLab
-            # frontend is not loaded, and it should not empty the tool list.
-            async with self._lock:
-                stale = self._cache.get(cache_key)
-            if stale is not None:
-                logger.warning(
-                    f"Serving stale tools for {cache_key} "
-                    f"(age: {time.time() - stale.timestamp:.1f}s) after a failed refresh"
-                )
-                return stale.data
-            # Nothing cached yet, so there is nothing better to return.
-            return []
+        # Cancelling this caller must not abort the fetch for other callers.
+        return await asyncio.shield(task)
 
     async def invalidate(self, base_url: str, query: str = None):
         """

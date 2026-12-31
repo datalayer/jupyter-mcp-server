@@ -240,6 +240,30 @@ class TestInflightIsolation:
         assert await second == TOOLS, "an unrelated caller's cancellation emptied the tool list"
         assert cache.get_cache_stats()["total_entries"] == 1
 
+    @pytest.mark.asyncio
+    async def test_failed_fetch_after_last_caller_cancels(self):
+        """The shared task must handle a fetch failure even with no callers left."""
+        started = asyncio.get_running_loop().create_future()
+        release = asyncio.Event()
+
+        async def failing_fetch(**kwargs):
+            started.set_result(asyncio.current_task())
+            await release.wait()
+            raise RuntimeError("frontend unavailable")
+
+        cache = ToolCache()
+        caller = asyncio.create_task(
+            cache.get_tools(base_url=BASE_URL, token="t", query="q", fetch_func=failing_fetch)
+        )
+        refresh = await started
+        caller.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await caller
+
+        release.set()
+        assert await refresh == []
+        assert cache.get_cache_stats()["total_entries"] == 0
+
 
 class TestCacheKey:
     """enabled_only changes the result, so it has to be part of the key."""
