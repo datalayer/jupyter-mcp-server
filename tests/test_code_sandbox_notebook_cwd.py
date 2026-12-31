@@ -15,6 +15,7 @@ from unittest.mock import patch
 
 import pytest
 
+from jupyter_mcp_server import server
 from jupyter_mcp_server.config import reset_config, set_config
 from jupyter_mcp_server.notebook_manager import NotebookManager
 from jupyter_mcp_server.tools._base import ServerMode
@@ -130,8 +131,6 @@ def test_a_replacement_kernel_starts_in_the_current_notebooks_directory(
     monkeypatch, recorded_sandbox_kwargs
 ):
     """The deferred path: the first execution, and every culled-kernel replacement."""
-    from jupyter_mcp_server import server
-
     set_config(code_sandbox_url=SANDBOX_URL)
     monkeypatch.setattr(
         "jupyter_mcp_server.server_context.ServerContext.get_instance",
