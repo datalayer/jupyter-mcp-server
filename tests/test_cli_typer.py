@@ -4,12 +4,32 @@
 
 """Regression tests for the Typer-based CLI implementation."""
 
+import gc
 from unittest.mock import patch
 
+import pytest
 from typer.testing import CliRunner
 
 from jupyter_mcp_server.cli.cli import DocumentProvider, app, connect_command, stop_command
 from jupyter_mcp_server.identity import TOKEN_VERIFIER_CLASS_ENV
+
+
+@pytest.fixture(autouse=True)
+def _no_finalizer_while_the_runner_holds_the_streams():
+    """What earlier tests left is collected before the command runs, not during.
+
+    Typer's runner swaps the standard streams for the time of a command. On
+    one CI run a kernel client left by an earlier test of the process was
+    finalized in that window, and the runner then found its stream closed
+    ("I/O operation on closed file"). The garbage is collected first, and no
+    collection runs while the runner holds the streams.
+    """
+    gc.collect()
+    gc.disable()
+    try:
+        yield
+    finally:
+        gc.enable()
 
 
 class _Response:
