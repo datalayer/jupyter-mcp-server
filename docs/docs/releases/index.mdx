@@ -12,13 +12,13 @@ only. Upgrade with `pip install -U "jupyter-mcp-server>=2"`.
 
 :::
 
-## Next release
+## Jupyter MCP Server 2.3.13
 
 **Tasks are the MCP Tasks extension, served by `reactor_mcp_server`.** The
 server's own task code is removed: `execute_cell`, `insert_execute_code_cell`
 and `execute_code` are declared as tools that may be tasks, and
 `reactor_mcp_server.extensions.tasks` serves them, on the module server and
-on every server a host builds. See [Tasks](/architecture/tasks).
+on every server a host builds. See [Tasks](/architecture/tasks) (#581).
 
 What changes for a client:
 
@@ -63,6 +63,21 @@ answers it.
 **Requirements.** `reactor_mcp_server>=1.5.14`, `datalayer-reactor>=1.5.14`
 and `mcp>=2.4.1,<3`. Python 3.11 or later, as before: `mcp` 2.4 no longer
 supports Python 3.10.
+
+**`get_registered_tools` honours `jupyter_mcp_tools_timeout`.** The
+`/mcp/tools/list` route of the Jupyter extension waited the thirty seconds of
+the library for a JupyterLab frontend, whatever the setting said. It now
+waits the configured time (#581).
+
+**`jupyter_cite` cites the open notebook, not its file.** In `JUPYTER_SERVER`
+mode the prompt read the notebook from disk only. While the notebook is open
+in a collaborative session, an edit reaches the disk with the next autosave:
+`jupyter_cite` right after `insert_cell` cited the old cell at that index, or
+called the new index out of range. The prompt now reads the live document
+first, as `read_cell` and `read_notebook` do, and the file when the notebook
+has no open session. `MCP_SERVER` mode is unchanged (#579).
+
+Thanks to [@jhonnycry](https://github.com/jhonnycry) for #579.
 
 ## Jupyter MCP Server 2.3.12
 
