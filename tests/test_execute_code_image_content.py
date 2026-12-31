@@ -30,7 +30,11 @@ async def test_execute_code_image_bytes_travel_once(mcp_client_parametrized):
                     "fig.savefig(buffer, format='png')\n"
                     "plt.close(fig)\n"
                     "display(Image(data=buffer.getvalue()))\n"
-                )
+                ),
+                # The first import of matplotlib builds its font cache: on a
+                # slow machine that takes longer than the tool's 30 seconds,
+                # and a run that timed out has no image.
+                "timeout": 120,
             },
         )
         wire = result.model_dump(by_alias=True, exclude_none=True, mode="json")
