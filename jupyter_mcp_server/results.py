@@ -37,7 +37,14 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from functools import wraps
 from typing import Any
 
-from mcp.types import Annotations, CallToolResult, ImageContent, TextContent
+from mcp.types import (
+    Annotations,
+    CallToolResult,
+    EmbeddedResource,
+    ImageContent,
+    ResourceLink,
+    TextContent,
+)
 from pydantic import BaseModel, ConfigDict, Field
 
 logger = logging.getLogger(__name__)
@@ -151,7 +158,7 @@ def _content_of(value: Any, *, annotations: Annotations | None) -> list[Any]:
     """
     if isinstance(value, str):
         return [TextContent(type="text", text=value, annotations=annotations)]
-    if isinstance(value, ImageContent):
+    if isinstance(value, (ImageContent, EmbeddedResource, ResourceLink)):
         return [value]
     if isinstance(value, Iterable) and not isinstance(value, (bytes, dict)):
         blocks: list[Any] = []
@@ -271,13 +278,19 @@ def _without_image_data(value: Any) -> Any:
     Keep a digest so image-only changes still invalidate the answer's ETag.
     Copy containers rather than mutating the tool's original content blocks.
     """
-    if isinstance(value, ImageContent):
+    if isinstance(value, (ImageContent, EmbeddedResource, ResourceLink)):
         value = value.model_dump(by_alias=True, exclude_none=True)
     if isinstance(value, Mapping):
         scrubbed = {key: _without_image_data(item) for key, item in value.items()}
         if value.get("type") == "image" and isinstance(value.get("data"), str):
             digest = hashlib.sha256(value["data"].encode("utf-8")).hexdigest()[:16]
             scrubbed["data"] = f"[omitted: see image content block; sha256:{digest}]"
+        # An embedded blob resource, likewise: its bytes travel in content
+        # only, or a client that reads structured content would hand the
+        # model the very base64 the blob exists to keep out of it.
+        if isinstance(value.get("blob"), str) and "uri" in value:
+            digest = hashlib.sha256(value["blob"].encode("utf-8")).hexdigest()[:16]
+            scrubbed["blob"] = f"[omitted: see resource content block; sha256:{digest}]"
         return scrubbed
     if isinstance(value, (list, tuple)):
         return [_without_image_data(item) for item in value]

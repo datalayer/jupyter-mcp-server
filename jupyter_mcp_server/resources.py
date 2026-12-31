@@ -69,6 +69,14 @@ NOTEBOOK_MIME = "application/x-ipynb+json"
 #: See ``resolve_gate``.
 RESOURCE_GATE_CLASS_ENV = "JUPYTER_MCP_RESOURCE_GATE_CLASS"
 
+#: Serve ``jupyter-file://{+path}`` on a server that does not offer
+#: ``download_file``. Off unless set: the resource reaches every file the tool
+#: reaches, so by default it follows the tool. See ``serves_files``.
+FILE_RESOURCE_WITHOUT_TOOL_ENV = "JUPYTER_MCP_FILE_RESOURCE_WITHOUT_TOOL"
+
+#: The tool the file resource follows.
+FILE_TOOL = "download_file"
+
 _gate: Any | None = None
 _gate_resolved = False
 
@@ -137,6 +145,28 @@ def serves(uri_template: str) -> bool:
     except Exception as error:  # noqa: BLE001 - a gate that cannot decide serves
         logger.debug("The resource gate could not decide about %s: %s", uri_template, error)
         return True
+
+
+async def serves_files(server: Any, uri_template: str) -> bool:
+    """Whether this server answers the file resource.
+
+    The gate first, as for every resource here. Then the tool: a deployment
+    that took ``download_file`` away did not mean to leave every file it
+    reached readable another way, so the resource is served where the tool is
+    offered, unless ``JUPYTER_MCP_FILE_RESOURCE_WITHOUT_TOOL`` says otherwise.
+    Asked of the server answering the read, at read time, because a tool can
+    be taken off after this module registers the resource.
+    """
+    if not serves(uri_template):
+        return False
+    if os.environ.get(FILE_RESOURCE_WITHOUT_TOOL_ENV, "").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    ):
+        return True
+    return any(tool.name == FILE_TOOL for tool in await server.list_tools())
 
 
 class ResourceWithheld(ValueError):
@@ -304,8 +334,7 @@ def cell_document(name: str, index: int, cell: Any) -> str:
                     "index": position,
                     "mimeType": output_mime(output),
                     "uri": (
-                        f"notebook://{name}/cells/"
-                        f"{getattr(cell, 'id', '')}/outputs/{position}"
+                        f"notebook://{name}/cells/{getattr(cell, 'id', '')}/outputs/{position}"
                     ),
                 }
                 for position, output in enumerate(getattr(cell, "outputs", []) or [])

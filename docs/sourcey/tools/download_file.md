@@ -1,13 +1,14 @@
 ---
 title: "download_file"
-description: "Return the contents of a file on the Jupyter server, so the agent can read it directly."
+description: "Return a file on the Jupyter server."
 ---
 
 # download_file
 
-Return the contents of a file on the Jupyter server, so the agent can read it directly.
-Text files, notebooks included (as raw JSON), are returned as text; other files are
-base64-encoded. Files larger than max_bytes are refused. Use list_files to find paths.
+Return a file on the Jupyter server. Text files, notebooks included (as raw JSON), are
+returned as text for you to read. Other files (images, archives, data) are returned as an
+embedded resource with their MIME type, or as a link to it when larger than max_bytes, so
+the client can save them. Text larger than max_bytes is refused. Use list_files to find paths.
 
 > read-only: **yes** · idempotent: **yes** · open-world: **no**
 
@@ -16,7 +17,7 @@ base64-encoded. Files larger than max_bytes are refused. Use list_files to find 
 | Parameter | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- |
 | `path` | string | yes | — | Path of the file, relative to the Jupyter server root |
-| `max_bytes` | integer | no | `262144` | Largest file size to return, in bytes; larger files are refused |
+| `max_bytes` | integer | no | `262144` | Largest file to return inline, in bytes; larger non-text files are linked and larger text files are refused |
 
 ## Output
 

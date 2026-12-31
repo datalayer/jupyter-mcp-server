@@ -280,7 +280,7 @@
         "readOnlyHint": true,
         "title": "Download File"
       },
-      "description": "\nReturn the contents of a file on the Jupyter server, so the agent can read it directly.\nText files, notebooks included (as raw JSON), are returned as text; other files are\nbase64-encoded. Files larger than max_bytes are refused. Use list_files to find paths.\n",
+      "description": "\nReturn a file on the Jupyter server. Text files, notebooks included (as raw JSON), are\nreturned as text for you to read. Other files (images, archives, data) are returned as an\nembedded resource with their MIME type, or as a link to it when larger than max_bytes, so\nthe client can save them. Text larger than max_bytes is refused. Use list_files to find paths.\n",
       "inputSchema": {
         "properties": {
           "path": {
@@ -289,7 +289,7 @@
           },
           "max_bytes": {
             "default": 262144,
-            "description": "Largest file size to return, in bytes; larger files are refused",
+            "description": "Largest file to return inline, in bytes; larger non-text files are linked and larger text files are refused",
             "maximum": 10000000,
             "minimum": 1,
             "type": "integer"
@@ -2328,6 +2328,18 @@
       "mimeType": "text/plain",
       "name": "notebook-cell-output",
       "uriTemplate": "notebook://{name}/cells/{cell_id}/outputs/{index}"
+    },
+    {
+      "annotations": {
+        "audience": [
+          "user",
+          "assistant"
+        ]
+      },
+      "description": "A file on the Jupyter server, by its path from the server root. download_file links here for a non-text file too large to embed.",
+      "mimeType": "application/octet-stream",
+      "name": "jupyter-file",
+      "uriTemplate": "jupyter-file://{+path}"
     }
   ],
   "prompts": [

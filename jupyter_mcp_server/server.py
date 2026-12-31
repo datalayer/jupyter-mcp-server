@@ -109,7 +109,9 @@ from jupyter_mcp_server.tools import (
 from jupyter_mcp_server.tools import reactive_tool
 from jupyter_mcp_server.tools.download_file_tool import (
     DEFAULT_MAX_DOWNLOAD_BYTES,
+    FILE_RESOURCE,
     MAX_DOWNLOAD_BYTES,
+    read_file_resource,
 )
 from jupyter_mcp_server.tools.list_files_tool import MAX_GLOB_PATTERN_LENGTH
 from jupyter_mcp_server.utils import (
@@ -210,9 +212,7 @@ async def enforce_management_route_security(
         return JSONResponse({"error": "Invalid Host header"}, status_code=421)
 
     if not _is_local_peer(request):
-        return JSONResponse(
-            {"error": "Request must originate from localhost"}, status_code=421
-        )
+        return JSONResponse({"error": "Request must originate from localhost"}, status_code=421)
 
     origin = request.headers.get("origin")
     if origin:
@@ -229,8 +229,7 @@ async def enforce_management_route_security(
                 status_code=401,
                 headers={
                     "WWW-Authenticate": (
-                        'Bearer error="invalid_token", '
-                        'error_description="Authentication required"'
+                        'Bearer error="invalid_token", error_description="Authentication required"'
                     )
                 },
             )
@@ -242,7 +241,7 @@ async def enforce_management_route_security(
                 status_code=401,
                 headers={
                     "WWW-Authenticate": (
-                        'Bearer error="invalid_token", ' 'error_description="Invalid token"'
+                        'Bearer error="invalid_token", error_description="Invalid token"'
                     )
                 },
             )
@@ -265,9 +264,7 @@ async def enforce_management_route_security(
                 },
                 status_code=403,
                 headers={
-                    "WWW-Authenticate": (
-                        f'Bearer error="insufficient_scope", scope="{scope}"'
-                    )
+                    "WWW-Authenticate": (f'Bearer error="insufficient_scope", scope="{scope}"')
                 },
             )
 
@@ -299,9 +296,7 @@ class ManagementRouteSecurityMiddleware(BaseHTTPMiddleware):
         if not _is_management_route(_route_path(request)):
             return await call_next(request)
 
-        rejection = await enforce_management_route_security(
-            request, self._token_verifier
-        )
+        rejection = await enforce_management_route_security(request, self._token_verifier)
         if rejection is not None:
             return rejection
 
@@ -609,10 +604,9 @@ INSTRUCTIONS = (
     "`edit_cell_source`, `overwrite_cell_source`, `execute_cell`, "
     "`insert_execute_code_cell`, `delete_cell`, `move_cell`, `clear_cell_output`) "
     "to avoid racing the shared active-notebook pointer.\n"
-    "\n"
+    "\n" + REACTIVE_INSTRUCTIONS
     # The module server serves every toolset, the reactive one included; a
     # server a host builds gets the same words from the toolset when it is on.
-    + REACTIVE_INSTRUCTIONS
 )
 
 extension_manager = get_extension_manager()
@@ -801,6 +795,43 @@ async def cell_output_resource(name: str, cell_id: str, index: str) -> str:
             f"Cell {cell_id} has {len(outputs)} output(s); there is no {position}"
         )
     return resources.output_text(outputs[position])
+
+
+@mcp.resource(
+    FILE_RESOURCE,
+    name="jupyter-file",
+    description="A file on the Jupyter server, by its path from the server root. "
+    "download_file links here for a non-text file too large to embed.",
+    mime_type="application/octet-stream",
+    annotations=audience_annotations(AUDIENCE_USER, AUDIENCE_ASSISTANT),
+)
+async def file_resource(path: str, ctx: Context) -> str | bytes:
+    """A file's bytes, for a client to fetch on its own.
+
+    What `download_file` links to when a non-text file is too large to embed:
+    the tool result then holds only the link, and the bytes go straight to the
+    client rather than through the model. Text comes back as text, anything
+    else as a blob. The SDK refuses `..` and absolute paths in `{+path}`, and
+    the contents API refuses anything outside the server root.
+
+    One MIME type for the template, because the SDK sets it per template rather
+    than per read; the link in the tool result carries the file's own type.
+
+    Served where `download_file` is offered, and nowhere else unless the
+    deployment says so: it reaches every file the tool reaches.
+    """
+    if not await resources.serves_files(ctx.mcp_server, FILE_RESOURCE):
+        raise resources.ResourceWithheld(
+            f"This deployment does not serve {FILE_RESOURCE}. It is served where "
+            f"{resources.FILE_TOOL} is offered, or where "
+            f"{resources.FILE_RESOURCE_WITHOUT_TOOL_ENV} is set"
+        )
+    return await read_file_resource(
+        server_context.mode,
+        path,
+        server_context.sandbox_server_client,
+        server_context.contents_manager,
+    )
 
 
 @mcp.resource(CAPABILITIES_RESOURCE)
@@ -1035,7 +1066,8 @@ async def list_files(
         int, Field(description="Maximum number of items to return (0 means no limit)", ge=0)
     ] = 25,
     pattern: Annotated[
-        str, Field(description="Glob pattern to filter file paths", max_length=MAX_GLOB_PATTERN_LENGTH)
+        str,
+        Field(description="Glob pattern to filter file paths", max_length=MAX_GLOB_PATTERN_LENGTH),
     ] = "",
 ) -> TableAnswer:
     """
@@ -1073,16 +1105,18 @@ async def download_file(
     max_bytes: Annotated[
         int,
         Field(
-            description="Largest file size to return, in bytes; larger files are refused",
+            description="Largest file to return inline, in bytes; larger non-text files "
+            "are linked and larger text files are refused",
             ge=1,
             le=MAX_DOWNLOAD_BYTES,
         ),
     ] = DEFAULT_MAX_DOWNLOAD_BYTES,
 ) -> ToolAnswer:
     """
-    Return the contents of a file on the Jupyter server, so the agent can read it directly.
-    Text files, notebooks included (as raw JSON), are returned as text; other files are
-    base64-encoded. Files larger than max_bytes are refused. Use list_files to find paths.
+    Return a file on the Jupyter server. Text files, notebooks included (as raw JSON), are
+    returned as text for you to read. Other files (images, archives, data) are returned as an
+    embedded resource with their MIME type, or as a link to it when larger than max_bytes, so
+    the client can save them. Text larger than max_bytes is refused. Use list_files to find paths.
     """
     return await safe_notebook_operation(
         lambda: DownloadFileTool().execute(
@@ -1105,9 +1139,7 @@ async def download_file(
 )
 @structured("kernels.list", shape=_rows, ttl_ms=10000)
 @with_hooks("list_kernels")
-async def list_kernels() -> (
-    TableAnswer
-):
+async def list_kernels() -> TableAnswer:
     """List all available kernels in the Jupyter server.
 
     This tool shows all running and available kernel sessions on the Jupyter server,
@@ -1202,7 +1234,9 @@ async def use_notebook(
             kernel_manager=server_context.kernel_manager,
             session_manager=server_context.session_manager,
             notebook_manager=notebook_manager,
-            code_sandbox_url=config.code_sandbox_url if config.code_sandbox_url != "local" else None,
+            code_sandbox_url=config.code_sandbox_url
+            if config.code_sandbox_url != "local"
+            else None,
             code_sandbox_token=config.resolved_code_sandbox_token(),
             auth_headers=server_context.code_sandbox_auth_headers or None,
         )
@@ -1240,7 +1274,9 @@ async def use_notebook_by_name(
             notebook_name=notebook_name,
             contents_manager=server_context.contents_manager,
             notebook_manager=notebook_manager,
-            code_sandbox_url=config.code_sandbox_url if config.code_sandbox_url != "local" else None,
+            code_sandbox_url=config.code_sandbox_url
+            if config.code_sandbox_url != "local"
+            else None,
             code_sandbox_token=config.resolved_code_sandbox_token(),
             auth_headers=server_context.code_sandbox_auth_headers or None,
         )
@@ -1257,9 +1293,7 @@ async def use_notebook_by_name(
 )
 @structured("notebooks.list", shape=_rows, ttl_ms=30000)
 @with_hooks("list_notebooks")
-async def list_notebooks() -> (
-    TableAnswer
-):
+async def list_notebooks() -> TableAnswer:
     """List all notebooks that have been used via use_notebook tool"""
     return await ListNotebooksTool().execute(
         mode=server_context.mode,
@@ -1472,7 +1506,9 @@ async def overwrite_cell_source(
     *,
     cell_index: Annotated[
         int | None,
-        Field(description="Index of the cell to overwrite (0-based). Omit when passing cell_id.", ge=0),
+        Field(
+            description="Index of the cell to overwrite (0-based). Omit when passing cell_id.", ge=0
+        ),
     ] = None,
     cell_source: Annotated[str, Field(description="New complete cell source")],
     notebook_name: Annotated[
@@ -1606,7 +1642,9 @@ async def execute_cell(
     *,
     cell_index: Annotated[
         int | None,
-        Field(description="Index of the cell to execute (0-based). Omit when passing cell_id.", ge=0),
+        Field(
+            description="Index of the cell to execute (0-based). Omit when passing cell_id.", ge=0
+        ),
     ] = None,
     timeout: Annotated[
         int, Field(description="Maximum seconds to wait for execution (0 = use config default)")
@@ -1966,7 +2004,10 @@ async def move_cell(
     *,
     source_index: Annotated[
         int | None,
-        Field(description="Index of the cell to move (0-based). Omit when passing source_cell_id.", ge=0),
+        Field(
+            description="Index of the cell to move (0-based). Omit when passing source_cell_id.",
+            ge=0,
+        ),
     ] = None,
     target_index: Annotated[
         int | None,
@@ -2136,9 +2177,7 @@ _NOTEBOOK_NAME = (
 _REACTIVE_CELL_ID = (
     "Address the cell by its notebook cell id instead of its index. Given both, the id wins."
 )
-_REACTIVE_TIMEOUT = (
-    "Maximum seconds each cell of the run may take (0 = use config default)"
-)
+_REACTIVE_TIMEOUT = "Maximum seconds each cell of the run may take (0 = use config default)"
 
 
 def _reactive_notebook(notebook_name: str | None) -> str:
@@ -2164,9 +2203,7 @@ async def _reactive_cells(notebook_name: str | None) -> reactive_tool.Cells:
     return cells
 
 
-def _reactive_index(
-    cells: reactive_tool.Cells, cell_index: int | None, cell_id: str | None
-) -> int:
+def _reactive_index(cells: reactive_tool.Cells, cell_index: int | None, cell_id: str | None) -> int:
     """The index of the cell a call names, found in the cells already read."""
     index = reactive_tool.locate(cells, cell_index, cell_id)
     if 0 <= index < len(cells) and cells[index][1]:
@@ -2244,9 +2281,7 @@ async def _reactive_walk(graph, positions, notebook_name, run_cell):
     # what is stale is said of the notebook as it is now. The graph the run
     # was planned on answers if it cannot be read again.
     try:
-        graph, found = reactive_tool.graph_of(
-            await _reactive_cells(notebook_name), name, kernel
-        )
+        graph, found = reactive_tool.graph_of(await _reactive_cells(notebook_name), name, kernel)
     except Exception:
         found = reactive.states(
             graph, reactive.ledger.runs(name, kernel), reactive.ledger.dropped(name, kernel)
@@ -2366,9 +2401,7 @@ async def reactive_run_cell(
     stream: Annotated[
         bool, Field(description="Enable streaming progress updates for long-running cells")
     ] = True,
-    progress_interval: Annotated[
-        int, Field(description="Seconds between progress updates")
-    ] = 5,
+    progress_interval: Annotated[int, Field(description="Seconds between progress updates")] = 5,
     ctx: Context | None = None,
     notebook_name: Annotated[str | None, Field(description=_NOTEBOOK_NAME)] = None,
     cell_id: Annotated[str | None, Field(description=_REACTIVE_CELL_ID)] = None,
@@ -2447,9 +2480,7 @@ async def reactive_run_code(
     stream: Annotated[
         bool, Field(description="Enable streaming progress updates for long-running cells")
     ] = True,
-    progress_interval: Annotated[
-        int, Field(description="Seconds between progress updates")
-    ] = 5,
+    progress_interval: Annotated[int, Field(description="Seconds between progress updates")] = 5,
     notebook_name: Annotated[str | None, Field(description=_NOTEBOOK_NAME)] = None,
     ctx: Context | None = None,
 ) -> ToolAnswer:
@@ -2527,9 +2558,7 @@ async def reactive_run_stale(
     stream: Annotated[
         bool, Field(description="Enable streaming progress updates for long-running cells")
     ] = True,
-    progress_interval: Annotated[
-        int, Field(description="Seconds between progress updates")
-    ] = 5,
+    progress_interval: Annotated[int, Field(description="Seconds between progress updates")] = 5,
     notebook_name: Annotated[str | None, Field(description=_NOTEBOOK_NAME)] = None,
     ctx: Context | None = None,
 ) -> ToolAnswer:
@@ -2894,7 +2923,11 @@ async def get_registered_tools():
                 else:
                     # Fallback to configuration (for remote scenarios)
                     config = get_config()
-                    base_url = config.code_sandbox_url if config.code_sandbox_url else "http://localhost:8888"
+                    base_url = (
+                        config.code_sandbox_url
+                        if config.code_sandbox_url
+                        else "http://localhost:8888"
+                    )
                     token = config.code_sandbox_token
                     logger.info(f"Using config code sandbox URL: {base_url}")
 
