@@ -57,7 +57,14 @@ TASK_TOOLS: dict[str, str] = {
     "execute_cell": "optional",
     "execute_code": "optional",
     "insert_execute_code_cell": "optional",
+    # A reactive run is as many cells as read from the one that ran.
+    "reactive_run_cell": "optional",
+    "reactive_run_code": "optional",
+    "reactive_run_stale": "optional",
 }
+
+#: The toolset of the reactive tools, which is also the prefix of their names.
+REACTIVE_TOOLSET = "reactive"
 
 
 def core_toolset() -> str:
@@ -93,6 +100,27 @@ _DESCRIPTIONS = {
 }
 
 
+#: What the reactive toolset says of itself, and what a model should know to
+#: use it well: sent with the server's instructions when the toolset is on.
+_REACTIVE_DESCRIPTION = (
+    "Run a notebook's cells reactively: running a cell runs again the cells that "
+    "read what it defines, in order, and the tools say which outputs are stale."
+)
+REACTIVE_INSTRUCTIONS = (
+    "**REACTIVE CELLS**: to change a value other cells read, run its cell with "
+    "`reactive_run_cell` rather than `execute_cell`: the cells that read what it "
+    "defines run again after it, in dependency order, so no output is left computed "
+    "from an old value. `reactive_graph` says which outputs are stale and why; "
+    "`reactive_run_stale` runs them again. One cell defines a name: a name two cells "
+    "define is refused, as are cells that read from each other in a circle."
+)
+
+
+def toolset_of(name: str) -> str:
+    """The toolset one of this server's own tools belongs to."""
+    return REACTIVE_TOOLSET if name.startswith(f"{REACTIVE_TOOLSET}_") else core_toolset()
+
+
 class CoreToolsExtension(McpExtension):
     """The server's own tools, as contributions.
 
@@ -110,7 +138,7 @@ class CoreToolsExtension(McpExtension):
         return PluginManifest(
             name="jupyter-mcp-server",
             version=__version__,
-            description="The notebook tools this server ships itself.",
+            description="The notebook and reactive tools this server ships itself.",
             author="Datalayer",
             tags=["jupyter", "notebooks"],
             compatibility=PluginCompatibility(api_version="v1"),
@@ -118,7 +146,20 @@ class CoreToolsExtension(McpExtension):
 
     def toolsets(self) -> tuple[Toolset, ...]:
         name = core_toolset()
-        return (Toolset(name=name, description=_DESCRIPTIONS[name]),)
+        return (
+            Toolset(name=name, description=_DESCRIPTIONS[name]),
+            # Opt-in where a client chooses its toolsets in the URL
+            # (`/mcp?reactive`): one that came for the notebook tools does
+            # not read six more descriptions. A server that serves one tool
+            # list (stdio, streamable HTTP, the Jupyter extension) has them.
+            Toolset(
+                name=REACTIVE_TOOLSET,
+                title="Reactive cells",
+                description=_REACTIVE_DESCRIPTION,
+                instructions=REACTIVE_INSTRUCTIONS,
+                default=False,
+            ),
+        )
 
     def tools(self) -> tuple[ToolSpec, ...]:
         """Every tool the server registered on itself, as a `ToolSpec`.
@@ -154,7 +195,6 @@ class CoreToolsExtension(McpExtension):
         from jupyter_mcp_server.server import SCAFFOLD_TOOLS, mcp  # noqa: PLC0415
 
         manager = mcp._tool_manager
-        toolset = core_toolset()
         specs: list[ToolSpec] = []
         for name in SCAFFOLD_TOOLS:
             tool: Any = manager.get_tool(name)
@@ -168,7 +208,7 @@ class CoreToolsExtension(McpExtension):
                     description=tool.description or "",
                     title=tool.title or "",
                     annotations=tool.annotations,
-                    toolset=toolset,
+                    toolset=toolset_of(name),
                     task=TASK_TOOLS.get(name),
                 )
             )

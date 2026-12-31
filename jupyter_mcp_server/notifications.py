@@ -67,6 +67,8 @@ MUTATING_KINDS = frozenset(
         "cell.move",
         "cell.execute",
         "cell.clear_output",
+        "reactive.run",
+        "reactive.remove",
     }
 )
 

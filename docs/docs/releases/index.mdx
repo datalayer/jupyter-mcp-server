@@ -14,6 +14,27 @@ only. Upgrade with `pip install -U "jupyter-mcp-server>=2"`.
 
 ## Next release
 
+**Reactive cells.** A new toolset, `reactive`, answers stale kernel state:
+`reactive_run_cell` runs a cell and then every cell that reads what it
+defines, in dependency order; `reactive_run_code` does the same for new code;
+`reactive_run_stale` runs again whatever is stale; `reactive_plan` and
+`reactive_graph` show the dependency graph and each cell's status;
+`reactive_remove_cell` deletes a cell and names the cells it leaves without a
+definition. The dependencies are read from the cells' sources: nothing is
+installed in the kernel and the notebook's format does not change. A name is
+defined by one cell and cells may not read from each other in a circle; a run
+that would break either rule is refused in a sentence. The three tools that
+run cells may be [tasks](/architecture/tasks). See
+[Reactive cells](/operations/reactive-cells).
+
+`read_cell` and `read_notebook` now say when an output is stale: `read_cell`
+ends a stale cell with a `[STALE OUTPUT: …]` entry, and `read_notebook` ends
+its listing with a `Stale outputs: cells …` line. Neither adds anything to a
+notebook whose outputs are current. Every run of a cell through this server
+is recorded for it, in memory, until the kernel restarts.
+
+On a host that serves toolsets by URL, `reactive` is opt-in (`/mcp?reactive`).
+
 **Tasks are the MCP Tasks extension, served by `reactor_mcp_server`.** The
 server's own task code is removed: `execute_cell`, `insert_execute_code_cell`
 and `execute_code` are declared as tools that may be tasks, and

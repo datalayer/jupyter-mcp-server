@@ -791,6 +791,9 @@ class NotebookManager:
             True if removed successfully, False if not found
         """
         if name in self._notebooks:
+            from jupyter_mcp_server.reactive import ledger  # noqa: PLC0415
+
+            ledger.forget(name)
             try:
                 from jupyter_mcp_server.watchers import watchers  # noqa: PLC0415
 

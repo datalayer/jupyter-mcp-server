@@ -28,7 +28,7 @@ import pytest_asyncio
 from mcp.shared.exceptions import MCPError
 from mcp.types import INVALID_PARAMS
 from reactor import PluginManifest
-from reactor_mcp_server import McpExtension, McpHost, tool
+from reactor_mcp_server import McpExtension, McpHost, parse_selection, tool
 from reactor_mcp_server.extensions.tasks import TASKS_EXTENSION
 
 from jupyter_mcp_server.core_tools import TASK_TOOLS, CoreToolsExtension
@@ -74,7 +74,14 @@ class TestTheExtensionIsReactors:
         """The modes are said by name: a name that is no tool would be a
         task mode nobody can call."""
         assert set(TASK_TOOLS) <= set(SCAFFOLD_TOOLS)
-        assert set(TASK_TOOLS) == {"execute_cell", "execute_code", "insert_execute_code_cell"}
+        assert set(TASK_TOOLS) == {
+            "execute_cell",
+            "execute_code",
+            "insert_execute_code_cell",
+            "reactive_run_cell",
+            "reactive_run_code",
+            "reactive_run_stale",
+        }
 
     def test_the_tools_are_offered_with_their_task_mode(self):
         modes = {spec.name: spec.task for spec in CoreToolsExtension().tools()}
@@ -95,7 +102,8 @@ class TestTheExtensionIsReactors:
     async def test_a_server_the_host_builds_speaks_tasks_too(self, caller):
         manager = ExtensionManager()
         manager.discover()
-        built = manager.host.build()
+        # Every toolset of this server, the opt-in reactive one included.
+        built = manager.host.build(parse_selection("reactive"))
         assert TASKS_EXTENSION in built.server.extensions
         async with connected(built.server, LEGACY) as session:
             listed = (await session.request("tools/list"))["tools"]

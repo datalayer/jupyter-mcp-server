@@ -55,6 +55,17 @@ export default defineConfig({
             pages: ["tools/execute_cell", "tools/insert_execute_code_cell", "tools/execute_code"],
           },
           {
+            group: "Reactive cells",
+            pages: [
+              "tools/reactive_run_cell",
+              "tools/reactive_run_code",
+              "tools/reactive_run_stale",
+              "tools/reactive_plan",
+              "tools/reactive_graph",
+              "tools/reactive_remove_cell",
+            ],
+          },
+          {
             group: "Sandboxes (extension)",
             pages: [
               "tools/launch_sandbox",

@@ -1350,6 +1350,453 @@
     },
     {
       "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "Reactive: Graph"
+      },
+      "description": "The notebook's dependency graph, and which outputs are stale.\n\nOne entry for each code cell: the names it defines (`defs`) and reads\n(`refs`), the cells it reads from (`parents`) and that read from it\n(`children`), and its `status`: fresh, stale, failed or not_run, with\nthe `reason`. Also the `conflicts` (a name two cells define) and the\n`cycles`, which is what to read when a run was refused. Runs nothing.\n",
+      "inputSchema": {
+        "properties": {
+          "notebook_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Target this specific connected notebook instead of the currently activated one. Use when multiple clients share this server, to avoid racing the shared 'current notebook' pointer. Omit to use the currently activated notebook."
+          }
+        },
+        "type": "object"
+      },
+      "name": "reactive_graph",
+      "outputSchema": {
+        "properties": {
+          "kind": {
+            "description": "What this result is — 'cell.read', 'notebooks.list' and so on. Lets a client tell one answer from another without matching prose.",
+            "type": "string"
+          },
+          "result": {
+            "default": null,
+            "description": "The answer itself: a message, the rows of a listing, or the outputs of an execution in order."
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "type": "object",
+        "additionalProperties": true,
+        "description": "What every tool of this server answers with.\n\nDeclared so the shape is *advertised* rather than merely produced. A tool\nthat returns structure without saying what it will return leaves a client\nnothing to validate against and the generated reference nothing to show —\nthe call works and the contract is invisible, which is the worst of both.\n\nExtra fields are allowed on purpose. A tool that already answers with a\nmapping keeps its own keys (see :func:`_default_shape`), and those are the\ninteresting part of its answer; forbidding them would mean either\nflattening every tool into one shape or declaring nothing at all.",
+        "title": "ToolAnswer"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "Reactive: Plan"
+      },
+      "description": "Which cells would run after a cell, in the order they would run.\n\nReads the notebook and runs nothing: ask before a costly cell to see\nwhat a change to it drags along. Refused for the reasons\nreactive_run_cell would refuse the run.\n",
+      "inputSchema": {
+        "properties": {
+          "cell_index": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Index of the cell that would run (0-based). Omit when passing cell_id."
+          },
+          "notebook_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Target this specific connected notebook instead of the currently activated one. Use when multiple clients share this server, to avoid racing the shared 'current notebook' pointer. Omit to use the currently activated notebook."
+          },
+          "cell_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Address the cell by its notebook cell id instead of its index. Given both, the id wins."
+          }
+        },
+        "type": "object"
+      },
+      "name": "reactive_plan",
+      "outputSchema": {
+        "properties": {
+          "kind": {
+            "description": "What this result is — 'cell.read', 'notebooks.list' and so on. Lets a client tell one answer from another without matching prose.",
+            "type": "string"
+          },
+          "result": {
+            "default": null,
+            "description": "The answer itself: a message, the rows of a listing, or the outputs of an execution in order."
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "type": "object",
+        "additionalProperties": true,
+        "description": "What every tool of this server answers with.\n\nDeclared so the shape is *advertised* rather than merely produced. A tool\nthat returns structure without saying what it will return leaves a client\nnothing to validate against and the generated reference nothing to show —\nthe call works and the contract is invisible, which is the worst of both.\n\nExtra fields are allowed on purpose. A tool that already answers with a\nmapping keeps its own keys (see :func:`_default_shape`), and those are the\ninteresting part of its answer; forbidding them would mean either\nflattening every tool into one shape or declaring nothing at all.",
+        "title": "ToolAnswer"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "title": "Reactive: Remove Cell"
+      },
+      "description": "Delete a code cell from the notebook and say which cells it leaves without a definition.\n\nThe names the cell defined stay in the kernel until it restarts, and\nnothing is run. The cells that read one of those names, which no other\ncell defines, are listed in `orphans` and read as stale from then on.\n",
+      "inputSchema": {
+        "properties": {
+          "cell_index": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Index of the cell to remove (0-based). Omit when passing cell_id."
+          },
+          "notebook_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Target this specific connected notebook instead of the currently activated one. Use when multiple clients share this server, to avoid racing the shared 'current notebook' pointer. Omit to use the currently activated notebook."
+          },
+          "cell_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Address the cell by its notebook cell id instead of its index. Given both, the id wins."
+          }
+        },
+        "type": "object"
+      },
+      "name": "reactive_remove_cell",
+      "outputSchema": {
+        "properties": {
+          "kind": {
+            "description": "What this result is — 'cell.read', 'notebooks.list' and so on. Lets a client tell one answer from another without matching prose.",
+            "type": "string"
+          },
+          "result": {
+            "default": null,
+            "description": "The answer itself: a message, the rows of a listing, or the outputs of an execution in order."
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "type": "object",
+        "additionalProperties": true,
+        "description": "What every tool of this server answers with.\n\nDeclared so the shape is *advertised* rather than merely produced. A tool\nthat returns structure without saying what it will return leaves a client\nnothing to validate against and the generated reference nothing to show —\nthe call works and the contract is invisible, which is the worst of both.\n\nExtra fields are allowed on purpose. A tool that already answers with a\nmapping keeps its own keys (see :func:`_default_shape`), and those are the\ninteresting part of its answer; forbidding them would mean either\nflattening every tool into one shape or declaring nothing at all.",
+        "title": "ToolAnswer"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "title": "Reactive: Run Cell"
+      },
+      "description": "Run a cell of the notebook, then every cell that reads what it defines.\n\nThe names each code cell defines and reads are read from its source. The\ncell runs, then the cells that read a name it defines, then the cells\nthat read theirs, each after the cells it reads from. A cell that fails\nstops the run: nothing after it runs on a half-made state, and what did\nnot run is listed in `stale`.\n\nRefused, before anything runs, when the cell or a cell that would run\nafter it defines a name another cell also defines, or when cells read\nfrom each other in a circle: reactive_graph shows both.\n\nThe answer carries the cell's outputs, one entry in `reactions` for each\ncell that ran after it, and `stale`, the cells whose output still does\nnot hold.\n",
+      "inputSchema": {
+        "properties": {
+          "cell_index": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Index of the cell to run (0-based). Omit when passing cell_id."
+          },
+          "cell_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "New complete source for the cell, written before it runs. Omit to run the cell as it is."
+          },
+          "react": {
+            "default": true,
+            "description": "Whether to run again the cells that read what this one defines. False runs this cell alone and leaves them stale.",
+            "type": "boolean"
+          },
+          "timeout": {
+            "default": 0,
+            "description": "Maximum seconds each cell of the run may take (0 = use config default)",
+            "type": "integer"
+          },
+          "stream": {
+            "default": true,
+            "description": "Enable streaming progress updates for long-running cells",
+            "type": "boolean"
+          },
+          "progress_interval": {
+            "default": 5,
+            "description": "Seconds between progress updates",
+            "type": "integer"
+          },
+          "notebook_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Target this specific connected notebook instead of the currently activated one. Use when multiple clients share this server, to avoid racing the shared 'current notebook' pointer. Omit to use the currently activated notebook."
+          },
+          "cell_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Address the cell by its notebook cell id instead of its index. Given both, the id wins."
+          }
+        },
+        "type": "object"
+      },
+      "name": "reactive_run_cell",
+      "outputSchema": {
+        "properties": {
+          "kind": {
+            "description": "What this result is — 'cell.read', 'notebooks.list' and so on. Lets a client tell one answer from another without matching prose.",
+            "type": "string"
+          },
+          "result": {
+            "default": null,
+            "description": "The answer itself: a message, the rows of a listing, or the outputs of an execution in order."
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "type": "object",
+        "additionalProperties": true,
+        "description": "What every tool of this server answers with.\n\nDeclared so the shape is *advertised* rather than merely produced. A tool\nthat returns structure without saying what it will return leaves a client\nnothing to validate against and the generated reference nothing to show —\nthe call works and the contract is invisible, which is the worst of both.\n\nExtra fields are allowed on purpose. A tool that already answers with a\nmapping keeps its own keys (see :func:`_default_shape`), and those are the\ninteresting part of its answer; forbidding them would mean either\nflattening every tool into one shape or declaring nothing at all.",
+        "title": "ToolAnswer"
+      },
+      "execution": {
+        "taskSupport": "optional"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "title": "Reactive: Run Code"
+      },
+      "description": "Insert code as a new cell of the notebook and run it reactively.\n\nLike reactive_run_cell for a cell that does not exist yet. The code is\nchecked first: when it defines a name another cell defines, or closes a\ncircle of cells reading from each other, it is refused and nothing is\ninserted. The answer names the new cell (`cell_index`, `cell_id`): use\nthem with reactive_run_cell to change it later.\n",
+      "inputSchema": {
+        "properties": {
+          "code": {
+            "description": "Python source of the new code cell",
+            "type": "string"
+          },
+          "cell_index": {
+            "default": -1,
+            "description": "Where to insert the cell (0-based); -1 appends it",
+            "minimum": -1,
+            "type": "integer"
+          },
+          "react": {
+            "default": true,
+            "description": "Whether to run again the cells that read what the new cell defines",
+            "type": "boolean"
+          },
+          "timeout": {
+            "default": 0,
+            "description": "Maximum seconds each cell of the run may take (0 = use config default)",
+            "type": "integer"
+          },
+          "stream": {
+            "default": true,
+            "description": "Enable streaming progress updates for long-running cells",
+            "type": "boolean"
+          },
+          "progress_interval": {
+            "default": 5,
+            "description": "Seconds between progress updates",
+            "type": "integer"
+          },
+          "notebook_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Target this specific connected notebook instead of the currently activated one. Use when multiple clients share this server, to avoid racing the shared 'current notebook' pointer. Omit to use the currently activated notebook."
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "type": "object"
+      },
+      "name": "reactive_run_code",
+      "outputSchema": {
+        "properties": {
+          "kind": {
+            "description": "What this result is — 'cell.read', 'notebooks.list' and so on. Lets a client tell one answer from another without matching prose.",
+            "type": "string"
+          },
+          "result": {
+            "default": null,
+            "description": "The answer itself: a message, the rows of a listing, or the outputs of an execution in order."
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "type": "object",
+        "additionalProperties": true,
+        "description": "What every tool of this server answers with.\n\nDeclared so the shape is *advertised* rather than merely produced. A tool\nthat returns structure without saying what it will return leaves a client\nnothing to validate against and the generated reference nothing to show —\nthe call works and the contract is invisible, which is the worst of both.\n\nExtra fields are allowed on purpose. A tool that already answers with a\nmapping keeps its own keys (see :func:`_default_shape`), and those are the\ninteresting part of its answer; forbidding them would mean either\nflattening every tool into one shape or declaring nothing at all.",
+        "title": "ToolAnswer"
+      },
+      "execution": {
+        "taskSupport": "optional"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "title": "Reactive: Run Stale Cells"
+      },
+      "description": "Run again every cell whose output is stale, each after the cells it reads from.\n\nA cell is stale when its source changed since it ran, when a cell it\nreads from ran after it, or when a cell it reads from is itself stale or\nfailed. The run stops at the first cell that fails. The answer lists\nwhat ran in `ran` and what is still stale in `stale`.\n",
+      "inputSchema": {
+        "properties": {
+          "include_not_run": {
+            "default": false,
+            "description": "Also run the code cells that have not run on this kernel: after a restart, that is the whole notebook, in dependency order.",
+            "type": "boolean"
+          },
+          "timeout": {
+            "default": 0,
+            "description": "Maximum seconds each cell of the run may take (0 = use config default)",
+            "type": "integer"
+          },
+          "stream": {
+            "default": true,
+            "description": "Enable streaming progress updates for long-running cells",
+            "type": "boolean"
+          },
+          "progress_interval": {
+            "default": 5,
+            "description": "Seconds between progress updates",
+            "type": "integer"
+          },
+          "notebook_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Target this specific connected notebook instead of the currently activated one. Use when multiple clients share this server, to avoid racing the shared 'current notebook' pointer. Omit to use the currently activated notebook."
+          }
+        },
+        "type": "object"
+      },
+      "name": "reactive_run_stale",
+      "outputSchema": {
+        "properties": {
+          "kind": {
+            "description": "What this result is — 'cell.read', 'notebooks.list' and so on. Lets a client tell one answer from another without matching prose.",
+            "type": "string"
+          },
+          "result": {
+            "default": null,
+            "description": "The answer itself: a message, the rows of a listing, or the outputs of an execution in order."
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "type": "object",
+        "additionalProperties": true,
+        "description": "What every tool of this server answers with.\n\nDeclared so the shape is *advertised* rather than merely produced. A tool\nthat returns structure without saying what it will return leaves a client\nnothing to validate against and the generated reference nothing to show —\nthe call works and the contract is invisible, which is the worst of both.\n\nExtra fields are allowed on purpose. A tool that already answers with a\nmapping keeps its own keys (see :func:`_default_shape`), and those are the\ninteresting part of its answer; forbidding them would mean either\nflattening every tool into one shape or declaring nothing at all.",
+        "title": "ToolAnswer"
+      },
+      "execution": {
+        "taskSupport": "optional"
+      }
+    },
+    {
+      "annotations": {
         "idempotentHint": true,
         "openWorldHint": false,
         "readOnlyHint": true,

@@ -43,6 +43,13 @@ JUPYTER_TOOLS = [
     "clear_cell_output",
     "move_cell",
     "execute_code",
+    # Reactive Tools
+    "reactive_run_cell",
+    "reactive_run_code",
+    "reactive_run_stale",
+    "reactive_plan",
+    "reactive_graph",
+    "reactive_remove_cell",
     # Server Management Tools
     "list_files",
     "download_file",

@@ -631,6 +631,10 @@ def extract_output(output: dict | Any) -> str | ImageContent:
             return f"[{output_type} Data: keys={list(data.keys())}]"
 
     elif output_type == "error":
+        # A run that is watching learns its cell raised (see reactive.ledger).
+        from jupyter_mcp_server.reactive import ledger as _ledger  # noqa: PLC0415
+
+        _ledger.note_error()
         traceback = output.get("traceback", [])
         if isinstance(traceback, list):
             clean_traceback = []
