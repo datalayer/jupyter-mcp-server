@@ -1238,6 +1238,57 @@ async def emit_execution_progress(
         logger.debug(f"Execution progress callback failed: {e}")
 
 
+def _execution_cell(
+    notebook: Any, cell_index: int, cell_id: str | None, *, live: bool = False
+) -> tuple[int, Any]:
+    """Follow a shared cell by id. Read other ids only if its position changed."""
+    ydoc = getattr(notebook, "_doc", None) if live else None
+    cells = getattr(ydoc, "_ycells", notebook)
+    if not cell_id:
+        return cell_index, cells[cell_index]
+    if cell_index < len(cells):
+        cell = cells[cell_index]
+        if cell.get("id") == cell_id:
+            return cell_index, cell
+
+    from jupyter_mcp_server.cell_ids import UnknownCellId, _ids_in
+
+    for index, candidate in enumerate(_ids_in(notebook)):
+        if candidate == cell_id:
+            cell = cells[index]
+            if cell.get("id") == cell_id:
+                return index, cell
+            break
+    raise UnknownCellId(f"Cannot find cell {cell_id!r} during execution")
+
+
+def cell_outputs(
+    notebook: Any, cell_index: int, cell_id: str | None, *, live: bool = False
+) -> Any:
+    """The forced sync loop reads live Yjs outputs, the final reply a snapshot."""
+    _, cell = _execution_cell(notebook, cell_index, cell_id, live=live)
+    return cell.get("outputs", [])
+
+
+def start_cell_execution(
+    notebook: Any, cell_index: int, cell_id: str | None, kernel: Any, timeout_seconds: float
+) -> tuple[Any, asyncio.Task[Any]]:
+    """Resolve the target in the worker, after any hooks and thread scheduling."""
+    runner = cell_execution_client(kernel)
+
+    def run() -> Any:
+        index = cell_index
+        if cell_id:
+            index, _ = _execution_cell(notebook, cell_index, cell_id, live=True)
+        return notebook.execute_cell(
+            index, runner, timeout=timeout_seconds + KERNEL_TIMEOUT_GRACE_SECONDS
+        )
+
+    task = asyncio.create_task(asyncio.to_thread(run))
+    track_pending_execution(kernel, task)
+    return runner, task
+
+
 async def execute_cell_with_forced_sync(
     notebook,
     cell_index,
@@ -1245,6 +1296,7 @@ async def execute_cell_with_forced_sync(
     timeout_seconds=300,
     progress_callback=None,
     progress_interval: int = 5,
+    cell_id: str | None = None,
 ):
     """Execute cell with forced real-time synchronization."""
     from jupyter_mcp_server.log import logger
@@ -1252,20 +1304,9 @@ async def execute_cell_with_forced_sync(
     # High-res monotonic clock: see execute_cell_tool streaming monitor.
     start_time = time.perf_counter()
 
-    # Start execution on the client that streams outputs into the notebook as
-    # they come (see cell_execution_client). Its output-hook messages and
-    # reply envelopes are Jupyter-shaped, so the notebook model consumes them
-    # as-is. Interrupts go to the same client; tracking stays on the sandbox.
-    runner = cell_execution_client(kernel)
-    execution_future = asyncio.create_task(
-        asyncio.to_thread(
-            notebook.execute_cell,
-            cell_index,
-            runner,
-            timeout=timeout_seconds + KERNEL_TIMEOUT_GRACE_SECONDS,
-        )
+    runner, execution_future = start_cell_execution(
+        notebook, cell_index, cell_id, kernel, timeout_seconds
     )
-    track_pending_execution(kernel, execution_future)
 
     last_output_count = 0
     last_progress_emit = 0.0
@@ -1291,7 +1332,7 @@ async def execute_cell_with_forced_sync(
 
         # Check for new outputs and try to trigger sync
         try:
-            current_outputs = _live_outputs(notebook, cell_index)
+            current_outputs = cell_outputs(notebook, cell_index, cell_id, live=True)
 
             if len(current_outputs) > last_output_count:
                 last_output_count = len(current_outputs)
@@ -1328,18 +1369,6 @@ async def execute_cell_with_forced_sync(
         pass
 
     return None
-
-
-def _live_outputs(notebook, cell_index: int):
-    """The outputs a running cell has so far, read from the shared notebook.
-
-    One cell is read, never the notebook. A Yjs notebook hands out the live
-    list of the cell; a Loro one a copy of it.
-    """
-    ydoc = getattr(notebook, "_doc", None)
-    if ydoc is not None and hasattr(ydoc, "_ycells"):
-        return ydoc._ycells[cell_index].get("outputs", [])
-    return notebook[cell_index].get("outputs", [])
 
 
 def is_code_sandbox_busy(kernel):
