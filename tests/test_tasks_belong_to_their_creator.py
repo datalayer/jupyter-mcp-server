@@ -157,28 +157,51 @@ async def test_the_module_server_keeps_its_tasks_in_the_store_the_host_has_now(
 ):
     """The module server is made at import, before a deployment's extensions
     are discovered. A store the host is given after that is the one its tasks
-    are kept in, and the one their scopes are checked against."""
+    are kept in, and the one their scopes are checked on."""
     from reactor_mcp_server.extensions.tasks import MemoryTaskStore
 
     from jupyter_mcp_server.extensions import get_extension_manager
 
+    manager = get_extension_manager()
     contributed = MemoryTaskStore()
-    monkeypatch.setattr(
-        get_extension_manager().tasks_protocol, "store", lambda build: contributed
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(manager.tasks_protocol, "store", lambda build: contributed)
+            # What registering an extension does: the host changed.
+            manager.host.forget_built()
+
+            async with connected(mcp) as session:
+                task_id = await session.call_as_task("execute_code", {"code": "secret()"})
+                await asyncio.sleep(0.05)
+                assert (await contributed.get(task_id)).tool == "execute_code"
+
+                caller.is_("ada", authz.SCOPE_READ)
+                with pytest.raises(MCPError, match=f"No such task: {task_id}"):
+                    await session.request("tasks/get", {"taskId": task_id})
+
+                caller.is_("ada", *EVERYTHING)
+                kernel.finish()
+                await session.ended(task_id)
+    finally:
+        # The host's own store again, for the tests after this one.
+        manager.host.forget_built()
+
+
+def test_the_scopes_of_a_task_are_a_guard_of_every_host():
+    """Who holds a task is asked by the Tasks extension, on the record it
+    read: this server contributes the answer and reads no store of its own."""
+    from reactor_mcp_server.extensions.tasks import TASK_GUARDS
+
+    from jupyter_mcp_server.extensions import (
+        ExtensionManager,
+        get_extension_manager,
+        holds_the_scopes_of,
     )
 
-    async with connected(mcp) as session:
-        task_id = await session.call_as_task("execute_code", {"code": "secret()"})
-        await asyncio.sleep(0.05)
-        assert (await contributed.get(task_id)).tool == "execute_code"
-
-        caller.is_("ada", authz.SCOPE_READ)
-        with pytest.raises(MCPError, match=f"No such task: {task_id}"):
-            await session.request("tasks/get", {"taskId": task_id})
-
-        caller.is_("ada", *EVERYTHING)
-        kernel.finish()
-        await session.ended(task_id)
+    for manager in (get_extension_manager(), ExtensionManager()):
+        contributed = manager.host.platform.get_contributions(TASK_GUARDS)
+        assert [item.value for item in contributed] == [holds_the_scopes_of]
+    assert not hasattr(mcp, "_tasks")
 
 
 @pytest.mark.asyncio

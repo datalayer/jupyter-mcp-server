@@ -117,6 +117,26 @@ class TestTheTasksPage:
         assert "from reactor_mcp_server.extensions.tasks import TASK_STORES" in page
         assert hasattr(tasks, "TASK_STORES")
 
+    def test_it_says_how_a_client_is_told_of_the_end_of_a_task(self, page):
+        """The methods a client listens with, by the names the extension
+        sends, the bounds it holds a caller to, and the point this server
+        contributes its scope check at."""
+        from mcp.types import TaskStatusNotification
+        from reactor_mcp_server.extensions import tasks
+
+        from jupyter_mcp_server.extensions import get_extension_manager
+
+        told = page.split("## Being told when it ends")[1].split("\n## ")[0]
+        assert "No task notification is sent" not in page
+        assert '"method": "subscriptions/listen"' in told and '"taskIds"' in told
+        assert '"method": "notifications/tasks"' in told
+        assert TaskStatusNotification.model_fields["method"].default in told
+        settings = get_extension_manager().tasks_protocol.settings
+        assert settings.notifications
+        assert re.search(rf"follows {settings.max_listened_tasks}\s+tasks", told)
+        assert re.search(rf"holds {settings.max_listens_per_principal}\s+streams", told)
+        assert "`TASK_GUARDS`" in page and hasattr(tasks, "TASK_GUARDS")
+
     def test_the_store_methods_it_tells_you_to_write_are_the_ones_called(self, page):
         """Both directions. A method on the page that the code does not call
         is a store somebody wrote for nothing. A method the code *does* call
