@@ -104,8 +104,9 @@ async def test_anybody_else_is_told_there_is_no_such_task(kernel, caller, shape,
         for method in _about_a_task(shape):
             with pytest.raises(MCPError, match=f"No such task: {task_id}"):
                 await session.request(method, {"taskId": task_id, "inputResponses": {}})
-        if shape == LEGACY and intruder != ("ada", "tests", (authz.SCOPE_READ,)):
-            # A principal lists its own tasks, and this one is not theirs.
+        if shape == LEGACY:
+            # A principal lists its own tasks, and this one is not theirs; the
+            # creator with a narrowed credential no longer lists it either.
             listed = (await session.request("tasks/list"))["tasks"]
             assert task_id not in [item["taskId"] for item in listed]
 
@@ -114,6 +115,68 @@ async def test_anybody_else_is_told_there_is_no_such_task(kernel, caller, shape,
         assert kernel.interrupts == 0
         caller.is_("ada", *EVERYTHING)
         assert (await session.get(task_id))["status"] == "working"
+        kernel.finish()
+        await session.ended(task_id)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("shape", SHAPES)
+async def test_a_server_of_another_host_checks_its_own_store(kernel, caller, shape):
+    """A server built by a host of its own keeps its tasks in that host's
+    store, and that is where the scopes of a task are checked: a creator
+    whose credential was narrowed is told there is no such task, and does not
+    stop it."""
+    from jupyter_mcp_server.extensions import ExtensionManager, get_extension_manager
+
+    manager = ExtensionManager()
+    manager.discover()
+    served = manager.host.build().server
+    assert manager.host is not get_extension_manager().host
+
+    async with connected(served, shape) as session:
+        task_id = await session.call_as_task("execute_code", {"code": "secret()"})
+        await asyncio.sleep(0.05)
+
+        caller.is_("ada", authz.SCOPE_READ)
+        for method in _about_a_task(shape):
+            with pytest.raises(MCPError, match=f"No such task: {task_id}"):
+                await session.request(method, {"taskId": task_id, "inputResponses": {}})
+        if shape == LEGACY:
+            assert (await session.request("tasks/list"))["tasks"] == []
+
+        assert kernel.interrupts == 0
+        caller.is_("ada", *EVERYTHING)
+        assert (await session.get(task_id))["status"] == "working"
+        kernel.finish()
+        await session.ended(task_id)
+
+
+@pytest.mark.asyncio
+async def test_the_module_server_keeps_its_tasks_in_the_store_the_host_has_now(
+    kernel, caller, monkeypatch
+):
+    """The module server is made at import, before a deployment's extensions
+    are discovered. A store the host is given after that is the one its tasks
+    are kept in, and the one their scopes are checked against."""
+    from reactor_mcp_server.extensions.tasks import MemoryTaskStore
+
+    from jupyter_mcp_server.extensions import get_extension_manager
+
+    contributed = MemoryTaskStore()
+    monkeypatch.setattr(
+        get_extension_manager().tasks_protocol, "store", lambda build: contributed
+    )
+
+    async with connected(mcp) as session:
+        task_id = await session.call_as_task("execute_code", {"code": "secret()"})
+        await asyncio.sleep(0.05)
+        assert (await contributed.get(task_id)).tool == "execute_code"
+
+        caller.is_("ada", authz.SCOPE_READ)
+        with pytest.raises(MCPError, match=f"No such task: {task_id}"):
+            await session.request("tasks/get", {"taskId": task_id})
+
+        caller.is_("ada", *EVERYTHING)
         kernel.finish()
         await session.ended(task_id)
 

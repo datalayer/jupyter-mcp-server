@@ -253,5 +253,7 @@ answer **no such task**, the same answer as for an expired task, and
 principal only, so two principals using the same key get two tasks.
 
 The caller must also still hold the scopes the task's tool needs: a
-credential narrowed since the task was created is told **no such task**. See
+credential narrowed since the task was created is told **no such task**, and
+`tasks/list` no longer names the task. The scopes are checked against the
+store of the server that answers, the module server or one a host built. See
 [Identity](/security/identity).

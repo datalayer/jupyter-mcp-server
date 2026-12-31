@@ -6,6 +6,7 @@
 Jupyter MCP Server Layer
 """
 
+import asyncio
 import os
 import hmac
 import re
@@ -26,6 +27,7 @@ from mcp.types import ImageContent, ToolAnnotations
 from mcp.types.version import MODERN_PROTOCOL_VERSIONS
 from pydantic import Field
 from reactor_mcp_server import ProtocolBuild, ToolSpec
+from reactor_mcp_server.extensions.tasks import TASKS_EXTENSION
 from starlette.applications import Starlette
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.middleware.cors import CORSMiddleware
@@ -385,26 +387,46 @@ class ScopedMCPServer(MCPServer):
 
     def __init__(self, *arguments, **keywords):
         super().__init__(*arguments, **keywords)
+        #: The Tasks extension this server was made with, if any: the scopes
+        #: of a task are checked against the store it serves from.
+        self._tasks = next(
+            (
+                extension
+                for extension in keywords.get("extensions") or ()
+                if getattr(extension, "identifier", None) == TASKS_EXTENSION
+            ),
+            None,
+        )
         # First, so it is the outermost: the caller's scopes are checked
         # before the Tasks extension sees a request.
         self.middleware.append(self._scopes_before_tasks)
+
+    def _holds_the_scopes_of(self, record) -> bool:
+        """Whether the caller still holds the scopes of the tool of a task."""
+        return not authz.missing_scope(
+            current_identity(), authz.requirement_for_tool(record.tool, None).scopes
+        )
 
     async def _scopes_before_tasks(self, ctx, call_next):
         """Hold tasks to the caller's delegated scopes (GHSA-gv2m-429j-j3v5).
 
         The Tasks extension answers a task to the principal that created it,
-        and knows nothing of this server's scopes. Two checks are made before
-        it, each a comparison:
+        and knows nothing of this server's scopes. Three checks are made
+        around it:
 
         * a ``tools/call`` the caller's scopes refuse is refused here, before
           an idempotency key is looked up or a task is created: a replay
           cannot answer a task for a call that would itself be refused;
         * a task is answered only to a caller who still holds its tool's
           scopes. A credential narrowed since is told "no such task", the
-          answer for one that never existed. One read of the store, by id.
+          answer for one that never existed. One read of the store, by id;
+        * ``tasks/list`` names only the tasks whose tool the caller still
+          holds the scopes of. A caller with full authority, which is every
+          caller but one with a narrowed credential, costs nothing: the tasks
+          are read (one read each, together) only for a caller with scopes.
 
-        The store is the one of the extension manager's host. A task kept
-        elsewhere is not found here and is left to the extension.
+        The store is the one this server's own Tasks extension serves from:
+        a server of another host is checked against that host's store.
         """
         params = ctx.params or {}
         if ctx.method == "tools/call":
@@ -422,15 +444,29 @@ class ScopedMCPServer(MCPServer):
                     # Revision 2026-07-28 tags every result with what it is.
                     refusal["resultType"] = "complete"
                 return refusal
+        elif self._tasks is None:
+            pass
         elif ctx.method in _TASK_METHODS:
             task_id = params.get("taskId")
-            manager = get_extension_manager()
-            store = manager.tasks_protocol.store(ProtocolBuild(host=manager.host, tenant_id=None))
+            # The store the extension answers from. reactor keeps it on the
+            # extension and offers no other way to it.
+            store = self._tasks._store  # noqa: SLF001
             record = await store.get(task_id) if isinstance(task_id, str) else None
-            if record is not None and authz.missing_scope(
-                current_identity(), authz.requirement_for_tool(record.tool, None).scopes
-            ):
+            if record is not None and not self._holds_the_scopes_of(record):
                 raise MCPError(code=INVALID_PARAMS, message=f"No such task: {task_id}")
+        elif ctx.method == "tasks/list":
+            result = await call_next(ctx)
+            identity = current_identity()
+            listed = result.get("tasks") if isinstance(result, dict) else None
+            if listed and identity is not None and identity.scopes:
+                store = self._tasks._store  # noqa: SLF001
+                records = await asyncio.gather(*(store.get(task["taskId"]) for task in listed))
+                result["tasks"] = [
+                    task
+                    for task, record in zip(listed, records, strict=True)
+                    if record is not None and self._holds_the_scopes_of(record)
+                ]
+            return result
         return await call_next(ctx)
 
     async def list_tools(self, *arguments, **keywords):
@@ -610,6 +646,22 @@ class _InitializeCapabilities:
         return result
 
 
+class _TaskStoreOfTheHost:
+    """The task store of a host, asked for at each use.
+
+    Every method of a task store is answered by the store the host has at
+    that moment: the one an extension contributed, or the process's own. The
+    lookup reads the host's contributions and makes no call.
+    """
+
+    def __init__(self, protocol, build) -> None:
+        self._protocol = protocol
+        self._build = build
+
+    def __getattr__(self, name):
+        return getattr(self._protocol.store(self._build), name)
+
+
 #: The requests about one task, which a caller must still hold its scopes for.
 _TASK_METHODS = frozenset({"tasks/get", "tasks/result", "tasks/cancel", "tasks/update"})
 
@@ -652,6 +704,13 @@ _MODULE_BUILD = ProtocolBuild(
     ),
 )
 _TASKS = extension_manager.tasks_protocol.extension(_MODULE_BUILD)
+# The module server is made here, at import, before a deployment's extensions
+# are discovered: the store its Tasks extension was just given is the one of
+# that moment. It is replaced by one that asks the host at each use, so a
+# store an extension contributes at `TASK_STORES` is the one tasks are kept
+# in, and the one their scopes are checked against. reactor keeps the store
+# on the extension and offers no later binding.
+_TASKS._store = _TaskStoreOfTheHost(extension_manager.tasks_protocol, _MODULE_BUILD)  # noqa: SLF001
 
 mcp = MCPServerWithCORS(
     name="Jupyter MCP Server",

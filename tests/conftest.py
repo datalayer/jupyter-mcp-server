@@ -833,7 +833,7 @@ def jupyter_server_short_cookie(jupyter_short_cookie_root_dir, tmp_path_factory)
 
 
 @pytest.fixture(autouse=True)
-def _no_cookie_fetch_without_a_server(request, monkeypatch):
+def _no_cookie_fetch_without_a_server(request):
     """A test with no server does not wait for one to refuse a connection.
 
     A server context in standalone mode asks its Jupyter server for the
@@ -848,13 +848,19 @@ def _no_cookie_fetch_without_a_server(request, monkeypatch):
     """
     module = request.module.__name__.rsplit(".", 1)[-1]
     if module == "test_auth" or any("server" in name for name in request.fixturenames):
+        yield
         return
     from jupyter_mcp_server.auth import JupyterAnonymousAuth
     from jupyter_mcp_server.server_context import ServerContext
 
-    monkeypatch.setattr(
-        ServerContext, "_try_anonymous_auth", staticmethod(JupyterAnonymousAuth)
-    )
+    # Its own patch, not the `monkeypatch` fixture: asking for that fixture
+    # here would set it up before a module's own autouse fixtures, and so
+    # undo what a test patched after those fixtures are torn down.
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(
+            ServerContext, "_try_anonymous_auth", staticmethod(JupyterAnonymousAuth)
+        )
+        yield
 
 
 @pytest.fixture(autouse=True)
