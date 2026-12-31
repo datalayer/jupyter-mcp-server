@@ -6,6 +6,15 @@
     "version": "2.3.12"
   },
   "capabilities": {
+    "tasks": {
+      "list": {},
+      "cancel": {},
+      "requests": {
+        "tools": {
+          "call": {}
+        }
+      }
+    },
     "logging": {},
     "prompts": {
       "listChanged": false
@@ -36,11 +45,7 @@
           }
         ]
       },
-      "io.datalayer/tasks": {
-        "defaultTtlMs": 900000,
-        "maxTtlMs": 86400000,
-        "pollIntervalMs": 1000
-      },
+      "io.modelcontextprotocol/tasks": {},
       "io.datalayer/revalidation": {
         "notModifiedKey": "notModified"
       }
@@ -503,6 +508,9 @@
         "additionalProperties": true,
         "description": "Cell or execution outputs, in order.",
         "title": "OutputsAnswer"
+      },
+      "execution": {
+        "taskSupport": "optional"
       }
     },
     {
@@ -581,6 +589,9 @@
         "additionalProperties": true,
         "description": "Cell or execution outputs, in order.",
         "title": "OutputsAnswer"
+      },
+      "execution": {
+        "taskSupport": "optional"
       }
     },
     {
@@ -739,6 +750,9 @@
         "additionalProperties": true,
         "description": "Cell or execution outputs, in order.",
         "title": "OutputsAnswer"
+      },
+      "execution": {
+        "taskSupport": "optional"
       }
     },
     {

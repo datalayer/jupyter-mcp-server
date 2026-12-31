@@ -151,8 +151,7 @@ subscriber told a cell changed before it did refetches the old document and
 caches it as new.
 
 It never fails the edit. Failing an edit because the news about the edit would
-not go out trades the work for the story about the work — the same call the
-tasks extension makes about its status notifications.
+not go out trades the work for the story about the work.
 
 :::note A change by somebody else *is* covered, by a watcher
 
@@ -177,8 +176,8 @@ server itself has no use for a second observer of the same document.
 ## Seams for a deployment
 
 This package is scaffolding. What a *deployment* does with these mechanisms is
-its own, and it says so the way it already does for the audit sink, the token
-verifier and the task store: an environment variable naming a class.
+its own, and it says so the way it already does for the audit sink and the
+token verifier: an environment variable naming a class.
 
 | Variable | What it replaces |
 |---|---|

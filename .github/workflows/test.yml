@@ -19,8 +19,18 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, macos-latest]
         python-version: ["3.11", "3.12", "3.13"]
+        # Windows starts a process and connects to a local port several
+        # times slower than the others: its tests run as two jobs, each with
+        # one half of the test files (TEST_SHARD, read by tests/conftest.py).
+        include:
+          - {os: windows-latest, python-version: "3.11", shard: "1/2"}
+          - {os: windows-latest, python-version: "3.11", shard: "2/2"}
+          - {os: windows-latest, python-version: "3.12", shard: "1/2"}
+          - {os: windows-latest, python-version: "3.12", shard: "2/2"}
+          - {os: windows-latest, python-version: "3.13", shard: "1/2"}
+          - {os: windows-latest, python-version: "3.13", shard: "2/2"}
 
     steps:
       - name: Checkout
@@ -34,8 +44,13 @@ jobs:
           python-version: ${{ matrix.python-version }}
 
       - name: Smoke test (bare install)
+        # Once for an OS and a Python: of the two Windows jobs, the one with
+        # the lighter half of the tests.
+        if: matrix.shard != '1/2'
         run: |
-          python -m pip install .
+          # uv resolves and installs in a fraction of the time pip takes.
+          python -m pip install uv
+          uv pip install --system .
           python -c "
           import jupyter_mcp_server, importlib, pkgutil
           for mod in pkgutil.walk_packages(jupyter_mcp_server.__path__, 'jupyter_mcp_server.'):
@@ -47,20 +62,23 @@ jobs:
 
       - name: Install the extension
         run: |
-          python -m pip install ".[test,jupyterlab]"
           # The optional extension. Its tests live beside it and are
           # collected by the root pytest run, so it has to be installed or
           # collection fails before a single test runs.
-          python -m pip install ./extensions/sandboxes
+          python -m pip install uv
+          uv pip install --system ".[test,jupyterlab]" ./extensions/sandboxes
 
       - name: Test the extension
+        env:
+          TEST_SHARD: ${{ matrix.shard }}
         run: |
           # First: they are quick, need no server, and a failure here
           # is unambiguous — unlike the same tests swept up by the
-          # bare pytest of the two runs below.
+          # bare pytest of the run below.
           make test-extensions
-          make test-mcp-server
-          make test-jupyter-server
+          # One run, in parallel: the tests that need no server once, the
+          # tests of a server in both of its modes.
+          make test
 
   test_examples:
     # Each example carries its own tests, driven by pydantic-ai's test models

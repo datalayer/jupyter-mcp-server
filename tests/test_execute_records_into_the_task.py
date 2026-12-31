@@ -2,28 +2,14 @@
 #
 # BSD 3-Clause License
 
-# Copyright (c) 2023-2026 Datalayer, Inc.
-#
-# BSD 3-Clause License
+"""Every loop that waits for a cell says how to stop it, keeps what it
+printed, and is woken by the end of the cell.
 
-"""Both execution paths put the task's interrupt and its output where they go.
-
-Reported against `b6c494a0`, and reproduced here before it was fixed:
-
-```
-non-streaming: interrupt True,  partial 2
-streaming:     interrupt False, partial 0
-```
-
-`execute_cell(stream=True)` runs its own monitor loop — the documented mode
-for long-running cells, and therefore the one most likely to be cancelled —
-and it registered no interrupt and recorded no output. Cancelling there left
-the kernel running and the task empty, which is the whole failure the two
-hooks exist to prevent.
-
-`test_tasks.py` guards this by reading the source of *every* wait loop, found
-by shape. This measures it instead: the same fake kernel, the same cell
-printing twice, both paths.
+`execute_cell(stream=True)` runs its own monitor loop: the mode for
+long-running cells, and so the one most likely to be cancelled. It once
+registered no interrupt and kept no output, so cancelling there left the
+kernel running and the task empty. Both loops are measured the same way here:
+the same fake kernel, the same cell printing twice.
 
 Launch the tests:
 ```
@@ -38,13 +24,8 @@ import time
 
 import pytest
 
+from jupyter_mcp_server import utils
 from jupyter_mcp_server.tools._base import ServerMode
-from jupyter_mcp_server.tasks import (
-    CURRENT_TASK,
-    MemoryTaskStore,
-    TaskRecord,
-    use_task_store,
-)
 from jupyter_mcp_server.tools.execute_cell_tool import ExecuteCellTool
 from jupyter_mcp_server.utils import execute_cell_with_forced_sync
 
@@ -66,12 +47,14 @@ class FakeNotebook:
     """A cell that prints twice, a moment after it starts.
 
     The delay is what makes the outputs *arrive* rather than be there from
-    the beginning: a loop that only ever sees a finished cell would record
+    the beginning: a loop that only ever sees a finished cell would keep
     the same thing either way, and prove nothing about streaming.
     """
 
-    def __init__(self, cell):
+    def __init__(self, cell, before=1.2, after=1.2):
         self._cell = cell
+        self._before = before
+        self._after = after
 
     def __len__(self):
         return 1
@@ -80,9 +63,9 @@ class FakeNotebook:
         return self._cell
 
     def execute_cell(self, cell_index, kernel, timeout=None):
-        time.sleep(1.2)
+        time.sleep(self._before)
         self._cell["outputs"] = list(TWO_OUTPUTS)
-        time.sleep(1.2)
+        time.sleep(self._after)
         return {"status": "ok", "execution_count": 1}
 
     @property
@@ -121,33 +104,32 @@ class FakeNotebookManager:
         return self._connection()
 
 
+class RunningTask:
+    """What a tool is given by `current_task()` while it runs as a task."""
+
+    def __init__(self):
+        self.stops = []
+        self.kept = None
+
+    def on_cancel(self, stop):
+        self.stops.append(stop)
+
+    async def partial(self, result):
+        self.kept = result
+
+
 @pytest.fixture
-def running_task():
-    """A task this call is running as, and the store holding it."""
-    store = MemoryTaskStore()
-    use_task_store(store)
-    token = CURRENT_TASK.set("tsk_under_test")
-    try:
-        yield store
-    finally:
-        CURRENT_TASK.reset(token)
-        use_task_store(None)
+def running_task(monkeypatch):
+    """The task this call is running as."""
+    task = RunningTask()
+    monkeypatch.setattr(utils, "current_task", lambda: task)
+    return task
 
 
-async def _seed(store):
-    await store.create(TaskRecord(task_id="tsk_under_test"))
-
-
-@pytest.mark.asyncio
-async def test_the_streaming_path_registers_and_records(running_task):
-    """The path that was reported broken."""
-    await _seed(running_task)
-    cell = {"source": "print()", "outputs": []}
-    kernel = FakeKernel()
-
+async def _streaming(kernel, notebook):
     await ExecuteCellTool().execute(
         mode=ServerMode.MCP_SERVER,
-        notebook_manager=FakeNotebookManager(FakeNotebook(cell), kernel),
+        notebook_manager=FakeNotebookManager(notebook, kernel),
         cell_index=0,
         timeout_seconds=30,
         stream=True,
@@ -155,56 +137,56 @@ async def test_the_streaming_path_registers_and_records(running_task):
         ensure_code_sandbox_alive_fn=lambda: kernel,
     )
 
-    record = await running_task.get("tsk_under_test")
-    # Output first: a regression in recording is otherwise masked by the
-    # interrupt assertion failing before it, and the two are separate bugs
-    # with separate fixes.
-    assert len(record.partial) == 2, record.partial
-    assert record.interrupt is not None, "no way to stop the cell"
 
-
-@pytest.mark.asyncio
-async def test_the_non_streaming_path_registers_and_records(running_task):
-    """The path that already worked, measured the same way so the two are
-    held to one standard."""
-    await _seed(running_task)
-    cell = {"source": "print()", "outputs": []}
-    kernel = FakeKernel()
-
+async def _non_streaming(kernel, notebook):
     await execute_cell_with_forced_sync(
-        FakeNotebook(cell),
-        0,
-        kernel,
-        timeout_seconds=30,
-        progress_interval=1,
+        notebook, 0, kernel, timeout_seconds=30, progress_interval=1
     )
 
-    record = await running_task.get("tsk_under_test")
-    # Output first: a regression in recording is otherwise masked by the
-    # interrupt assertion failing before it, and the two are separate bugs
-    # with separate fixes.
-    assert len(record.partial) == 2, record.partial
-    assert record.interrupt is not None, "no way to stop the cell"
+
+PATHS = pytest.mark.parametrize(
+    "path", [_streaming, _non_streaming], ids=["streaming", "non-streaming"]
+)
 
 
 @pytest.mark.asyncio
-async def test_the_registered_interrupt_is_the_kernel_s(running_task):
-    """Registering something that is not the kernel's interrupt would satisfy
-    the check above and stop nothing."""
-    await _seed(running_task)
-    cell = {"source": "print()", "outputs": []}
+@PATHS
+async def test_the_loop_says_how_to_stop_the_cell_and_keeps_what_it_printed(running_task, path):
     kernel = FakeKernel()
+    await path(kernel, FakeNotebook({"source": "print()", "outputs": []}))
 
-    await ExecuteCellTool().execute(
-        mode=ServerMode.MCP_SERVER,
-        notebook_manager=FakeNotebookManager(FakeNotebook(cell), kernel),
-        cell_index=0,
-        timeout_seconds=30,
-        stream=True,
-        progress_interval=1,
-        ensure_code_sandbox_alive_fn=lambda: kernel,
-    )
+    # Output first: a regression in keeping it is otherwise masked by the
+    # interrupt assertion failing before it, and the two are separate bugs.
+    assert running_task.kept == {
+        "content": [{"type": "text", "text": "one\n"}, {"type": "text", "text": "two\n"}]
+    }
+    assert len(running_task.stops) == 1, "no way to stop the cell"
 
-    record = await running_task.get("tsk_under_test")
-    record.interrupt()
+
+@pytest.mark.asyncio
+@PATHS
+async def test_what_stops_the_cell_is_the_kernel_s_interrupt(running_task, path):
+    """Registering something that is not the kernel's interrupt would
+    satisfy the check above and stop nothing."""
+    kernel = FakeKernel()
+    await path(kernel, FakeNotebook({"source": "print()", "outputs": []}))
+
+    assert kernel.interrupted is False
+    await running_task.stops[0]()
     assert kernel.interrupted is True
+
+
+@pytest.mark.asyncio
+@PATHS
+async def test_a_plain_call_has_no_task_and_needs_none(path):
+    await path(FakeKernel(), FakeNotebook({"source": "print()", "outputs": []}, 0.1, 0.1))
+
+
+@pytest.mark.asyncio
+@PATHS
+async def test_the_loop_is_woken_by_the_end_of_the_cell(path):
+    """A cell that ends is noticed at once: the wait is for the execution,
+    not for the next tick of a one-second sleep."""
+    started = time.perf_counter()
+    await path(FakeKernel(), FakeNotebook({"source": "print()", "outputs": []}, 0.1, 0.1))
+    assert time.perf_counter() - started < 0.8

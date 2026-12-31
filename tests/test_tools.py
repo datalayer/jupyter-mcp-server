@@ -159,7 +159,7 @@ def _mcp_server_command_with_mcp_token(jupyter_url, port):
     ]
 
 
-@pytest.fixture(scope="function")
+@pytest.fixture(scope="module")
 def mcp_server_with_mcp_token(jupyter_server):
     """Standalone MCP server with --mcp-token set (separate from --code-sandbox-token)."""
     from .conftest import _find_free_port, _start_server
