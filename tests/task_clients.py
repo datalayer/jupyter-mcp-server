@@ -105,17 +105,23 @@ class Hears(ClientExtension):
                 (message.method, message.params.model_dump(by_alias=True, exclude_none=True))
             )
 
-    async def next(self, method: str) -> dict[str, Any]:
+    async def next(self, method: str, within: float = 5) -> dict[str, Any]:
         """The next notification, which is a `method`: waited for, never
-        slept for."""
-        heard, params = await asyncio.wait_for(self.heard.get(), 5)
+        slept for.
+
+        Args:
+            within: Seconds it may take to come. A stand-in answers at once;
+                a real kernel may have to be started first.
+        """
+        heard, params = await asyncio.wait_for(self.heard.get(), within)
         assert heard == method, (heard, params)
         return params
 
-    async def the_end_of(self, task_id: str, method: str) -> dict[str, Any]:
-        """The notification that says `task_id` ended."""
+    async def the_end_of(self, task_id: str, method: str, within: float = 5) -> dict[str, Any]:
+        """The notification that says `task_id` ended, each one waited for
+        `within` seconds."""
         while True:
-            told = await self.next(method)
+            told = await self.next(method, within)
             if told["taskId"] == task_id and told["status"] in TERMINAL:
                 return told
 
