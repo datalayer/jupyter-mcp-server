@@ -109,7 +109,9 @@ from jupyter_mcp_server.tools import (
 from jupyter_mcp_server.tools import reactive_tool
 from jupyter_mcp_server.tools.download_file_tool import (
     DEFAULT_MAX_DOWNLOAD_BYTES,
+    FILE_RESOURCE,
     MAX_DOWNLOAD_BYTES,
+    read_file_resource,
 )
 from jupyter_mcp_server.tools.list_files_tool import MAX_GLOB_PATTERN_LENGTH
 from jupyter_mcp_server.utils import (
@@ -803,6 +805,36 @@ async def cell_output_resource(name: str, cell_id: str, index: str) -> str:
     return resources.output_text(outputs[position])
 
 
+@mcp.resource(
+    FILE_RESOURCE,
+    name="jupyter-file",
+    description="A file on the Jupyter server, by its path from the server root. "
+    "download_file links here for a non-text file too large to embed.",
+    mime_type="application/octet-stream",
+    annotations=audience_annotations(AUDIENCE_USER, AUDIENCE_ASSISTANT),
+)
+async def file_resource(path: str) -> str | bytes:
+    """A file's bytes, for a client to fetch on its own.
+
+    What `download_file` links to when a non-text file is too large to embed:
+    the tool result then holds only the link, and the bytes go straight to the
+    client rather than through the model. Text comes back as text, anything
+    else as a blob. The SDK refuses `..` and absolute paths in `{+path}`, and
+    the contents API refuses anything outside the server root.
+
+    One MIME type for the template, because the SDK sets it per template rather
+    than per read; the link in the tool result carries the file's own type.
+    """
+    if not resources.serves(FILE_RESOURCE):
+        raise resources.ResourceWithheld(f"This deployment does not serve {FILE_RESOURCE}")
+    return await read_file_resource(
+        server_context.mode,
+        path,
+        server_context.sandbox_server_client,
+        server_context.contents_manager,
+    )
+
+
 @mcp.resource(CAPABILITIES_RESOURCE)
 def capabilities_resource() -> dict:
     """What this server can do, and where each answer came from.
@@ -1073,16 +1105,18 @@ async def download_file(
     max_bytes: Annotated[
         int,
         Field(
-            description="Largest file size to return, in bytes; larger files are refused",
+            description="Largest file to return inline, in bytes; larger non-text files "
+            "are linked and larger text files are refused",
             ge=1,
             le=MAX_DOWNLOAD_BYTES,
         ),
     ] = DEFAULT_MAX_DOWNLOAD_BYTES,
 ) -> ToolAnswer:
     """
-    Return the contents of a file on the Jupyter server, so the agent can read it directly.
-    Text files, notebooks included (as raw JSON), are returned as text; other files are
-    base64-encoded. Files larger than max_bytes are refused. Use list_files to find paths.
+    Return a file on the Jupyter server. Text files, notebooks included (as raw JSON), are
+    returned as text for you to read. Other files (images, archives, data) are returned as an
+    embedded resource with their MIME type, or as a link to it when larger than max_bytes, so
+    the client can save them. Text larger than max_bytes is refused. Use list_files to find paths.
     """
     return await safe_notebook_operation(
         lambda: DownloadFileTool().execute(

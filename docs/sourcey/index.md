@@ -15,7 +15,7 @@ This reference documents the server's complete MCP surface — **30 tools** and 
 | --- | --- |
 | [`connect_to_jupyter`](/mcp/tools/connect-to-jupyter/) | Connect to a Jupyter server dynamically with URL and token. |
 | [`list_files`](/mcp/tools/list-files/) | List all files and directories recursively in the Jupyter server's file system. |
-| [`download_file`](/mcp/tools/download-file/) | Return the contents of a file on the Jupyter server, so the agent can read it directly. |
+| [`download_file`](/mcp/tools/download-file/) | Return a file on the Jupyter server. |
 | [`list_kernels`](/mcp/tools/list-kernels/) | List all available kernels in the Jupyter server. |
 
 ## Notebooks
@@ -90,6 +90,7 @@ Running a cell runs again the cells that read what it defines, and the tools say
 | [`notebook`](/mcp/resources/notebook/) | `notebook://{name}` | A notebook in use, as nbformat JSON. |
 | [`notebook-cell`](/mcp/resources/notebook-cell/) | `notebook://{name}/cells/{cell_id}` | One cell by its nbformat id, with its outputs listed rather than inlined. |
 | [`notebook-cell-output`](/mcp/resources/notebook-cell-output/) | `notebook://{name}/cells/{cell_id}/outputs/{index}` | One output of one cell, with its own MIME type. |
+| [`jupyter-file`](/mcp/resources/jupyter-file/) | `jupyter-file://{+path}` | A file on the Jupyter server, by its path from the server root. |
 
 ## About these docs
 

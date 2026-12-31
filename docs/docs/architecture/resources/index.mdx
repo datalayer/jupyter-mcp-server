@@ -14,6 +14,7 @@ That is what these three are for.
 | `notebook://{name}` | A notebook in use, as nbformat JSON |
 | `notebook://{name}/cells/{cell_id}` | One cell, with its outputs *listed* |
 | `notebook://{name}/cells/{cell_id}/outputs/{index}` | One output, on its own |
+| `jupyter-file://{+path}` | Any file under the server root, by path ([below](#files-by-path)) |
 
 ## Addressed by name and cell id
 
@@ -233,3 +234,20 @@ A gate that *raises when asked* serves the resource instead. That is the safe
 direction for a scaffold — the alternative is a server that silently answers
 nothing and looks like a server with no resources.
 :::
+
+## Files by path
+
+`jupyter-file://{+path}` is the one resource addressed by path. It is what
+`download_file` embeds a non-text file as, and what it links to when the file
+is larger than `max_bytes`: the tool result then holds only the link, and the
+client fetches the bytes without passing them through the model.
+
+A path does fit here. `{+path}` is RFC 6570 reserved expansion, so its slashes
+stay readable, and the SDK refuses `..` and absolute paths in it (however they
+are encoded) before the handler runs. The contents API then refuses anything
+outside the server root. Text comes back as text, anything else as a blob, and
+a read is capped at 10 MB like the tool.
+
+The template has one MIME type, `application/octet-stream`, because the SDK
+sets it per template rather than per read. The link in the tool result carries
+the file's own type.
