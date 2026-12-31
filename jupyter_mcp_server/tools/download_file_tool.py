@@ -10,6 +10,7 @@ import mimetypes
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import quote
 
 from jupyter_core.utils import ensure_async
 from jupyter_server_client import JupyterServerClient
@@ -41,8 +42,14 @@ Getter = Callable[..., Awaitable[Any]]
 
 
 def file_uri(path: str) -> str:
-    """The `jupyter-file://` URI of a path relative to the server root."""
-    return FILE_RESOURCE.replace("{+path}", path.strip("/"))
+    """The `jupyter-file://` URI of a path relative to the server root.
+
+    Percent-encoded, slashes kept: `{+path}` leaves reserved characters as they
+    are, so `plots/a#1.png` would lose everything after `#`, and a `?` or `%`
+    would be read as another path. The SDK decodes the variable once when it
+    matches the template, which gives the path back.
+    """
+    return FILE_RESOURCE.replace("{+path}", quote(path.strip("/"), safe="/"))
 
 
 def _field(model: Any, name: str) -> Any:

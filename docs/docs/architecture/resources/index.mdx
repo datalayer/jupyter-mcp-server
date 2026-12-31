@@ -185,8 +185,9 @@ token verifier: an environment variable naming a class.
 | `JUPYTER_MCP_PUBLISHER_CLASS` | Where `resources/updated` is published |
 | `JUPYTER_MCP_WATCH_NOTEBOOKS` | Whether a bound notebook is watched for changes made elsewhere; `true` unless set to `false` |
 | `JUPYTER_MCP_RESOURCE_GATE_CLASS` | Which of these resources are served |
+| `JUPYTER_MCP_FILE_RESOURCE_WITHOUT_TOOL` | Whether `jupyter-file://` is served where `download_file` is not offered; `false` unless set |
 
-Both default to the behaviour that makes this server work unconfigured. A
+Each defaults to the behaviour that makes this server work unconfigured. A
 server that needs configuration before it will serve a resource is a server
 that does not work out of the box.
 
@@ -243,7 +244,9 @@ is larger than `max_bytes`: the tool result then holds only the link, and the
 client fetches the bytes without passing them through the model.
 
 A path does fit here. `{+path}` is RFC 6570 reserved expansion, so its slashes
-stay readable, and the SDK refuses `..` and absolute paths in it (however they
+stay readable. The rest of the path is percent-encoded (`plots/a#1.png` is
+`jupyter-file://plots/a%231.png`) and decoded once on the way in, so a `#`,
+`?`, `%` or space in a name reaches the same file. The SDK refuses `..` and absolute paths in it (however they
 are encoded) before the handler runs. The contents API then refuses anything
 outside the server root. Text comes back as text, anything else as a blob, and
 a read is capped at 10 MB like the tool.
@@ -251,3 +254,9 @@ a read is capped at 10 MB like the tool.
 The template has one MIME type, `application/octet-stream`, because the SDK
 sets it per template rather than per read. The link in the tool result carries
 the file's own type.
+
+The resource reaches every file `download_file` reaches, so it follows the
+tool: a server that does not offer `download_file` withholds it
+(`ResourceWithheld`). A deployment that wants the resource without the tool
+sets `JUPYTER_MCP_FILE_RESOURCE_WITHOUT_TOOL=true`. The gate is asked first
+either way.

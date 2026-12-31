@@ -19,7 +19,9 @@ files are unchanged. A non-text file comes back as an embedded blob resource
 with its MIME type instead of base64 text, and one larger than `max_bytes`
 (up to 10 MB) as a link to the new `jupyter-file://{+path}` resource, which
 the client reads on its own; the file is not fetched to answer the call. The
-blob's bytes are kept out of the structured answer (#578).
+blob's bytes are kept out of the structured answer. The resource is served
+only where `download_file` is offered, unless
+`JUPYTER_MCP_FILE_RESOURCE_WITHOUT_TOOL` is set (#578).
 
 ## Jupyter MCP Server 2.3.16
 

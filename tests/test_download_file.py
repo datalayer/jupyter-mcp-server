@@ -227,3 +227,18 @@ async def test_missing_file_raises_the_contents_manager_error():
 async def test_missing_clients_are_reported():
     with pytest.raises(ValueError, match=r"Invalid mode or missing required clients"):
         await DownloadFileTool().execute(mode=ServerMode.MCP_SERVER, path="notes.txt")
+
+
+@pytest.mark.parametrize(
+    ("path", "uri"),
+    [
+        ("plots/a#1.png", "jupyter-file://plots/a%231.png"),
+        ("a b/c?.png", "jupyter-file://a%20b/c%3F.png"),
+        ("100%41.png", "jupyter-file://100%2541.png"),
+        ("/Data/fig.png", "jupyter-file://Data/fig.png"),
+    ],
+)
+def test_file_uri_percent_encodes_the_path_and_keeps_its_slashes(path, uri):
+    from jupyter_mcp_server.tools.download_file_tool import file_uri
+
+    assert file_uri(path) == uri

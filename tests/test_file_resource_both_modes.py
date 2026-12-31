@@ -14,11 +14,12 @@ server root is refused.
 
 import base64
 import json
+import sys
 
 import pytest
 from mcp.types import EmbeddedResource, ResourceLink
 
-from jupyter_mcp_server.tools.download_file_tool import FILE_RESOURCE
+from jupyter_mcp_server.tools.download_file_tool import FILE_RESOURCE, file_uri
 
 from .test_common import MCPClient, timeout_wrapper
 
@@ -98,3 +99,37 @@ async def test_a_uri_outside_the_server_root_is_refused(
     async with mcp_client_parametrized as client:
         with pytest.raises(Exception):  # noqa: B017 - refused, however the transport says it
             await client._session.read_resource(uri)
+
+
+#: Names a URI must carry intact: reserved characters, a space, a percent sign
+#: (whose escape a careless decoder would decode twice), an upper-case first
+#: folder (it sits where a URI's host sits, and hosts are case-insensitive),
+#: and a file at the root (the whole path is then the "host").
+AWKWARD_PATHS = [
+    "file_resource/plots/a#1.png",
+    "file_resource/with space/b c.png",
+    "file_resource/100%41.png",
+    "Data/fig.png",
+    "fig.png",
+    pytest.param(
+        "file_resource/what?.png",
+        marks=pytest.mark.skipif(sys.platform == "win32", reason="Windows names cannot hold '?'"),
+    ),
+]
+
+
+@pytest.mark.asyncio
+@timeout_wrapper(60)
+@pytest.mark.parametrize("path", AWKWARD_PATHS)
+async def test_an_awkward_path_is_linked_and_read_back_unchanged(
+    mcp_client_parametrized: MCPClient, content_dir, path: str
+):
+    target = content_dir.joinpath(*path.split("/"))
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(PNG)
+    async with mcp_client_parametrized as client:
+        result = await client._session.call_tool("download_file", {"path": path, "max_bytes": 100})
+        [link] = [block for block in result.content if isinstance(block, ResourceLink)]
+        assert str(link.uri) == file_uri(path)
+        read = await client._session.read_resource(str(link.uri))
+    assert base64.b64decode(read.contents[0].blob) == PNG
