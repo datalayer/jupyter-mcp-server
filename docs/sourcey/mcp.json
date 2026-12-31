@@ -3,7 +3,7 @@
   "mcpVersion": "2025-11-25",
   "server": {
     "name": "Jupyter MCP Server",
-    "version": "2.3.15"
+    "version": "2.3.16"
   },
   "capabilities": {
     "tasks": {

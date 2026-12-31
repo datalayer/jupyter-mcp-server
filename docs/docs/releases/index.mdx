@@ -14,6 +14,15 @@ only. Upgrade with `pip install -U "jupyter-mcp-server>=2"`.
 
 ## Next release
 
+**`download_file` hands a non-text file to the client, not the model.** Text
+files are unchanged. A non-text file comes back as an embedded blob resource
+with its MIME type instead of base64 text, and one larger than `max_bytes`
+(up to 10 MB) as a link to the new `jupyter-file://{+path}` resource, which
+the client reads on its own; the file is not fetched to answer the call. The
+blob's bytes are kept out of the structured answer (#578).
+
+## Jupyter MCP Server 2.3.16
+
 **`download_file` returns 256 KiB by default.** The default `max_bytes` was
 1 MB, more text than most model contexts take in one answer, and base64 adds
 a third. Pass `max_bytes`, up to 10 MB, for a larger file (#580).
@@ -22,13 +31,6 @@ a third. Pass `max_bytes`, up to 10 MB, for a larger file (#580).
 mode.** In `MCP_SERVER` mode they read through blocking HTTP calls, made on
 the event loop: a large download or a deep listing held every other request
 until it finished. They now run in a worker thread (#580).
-
-**`download_file` hands a non-text file to the client, not the model.** Text
-files are unchanged. A non-text file comes back as an embedded blob resource
-with its MIME type instead of base64 text, and one larger than `max_bytes`
-(up to 10 MB) as a link to the new `jupyter-file://{+path}` resource, which
-the client reads on its own; the file is not fetched to answer the call. The
-blob's bytes are kept out of the structured answer (#578).
 
 ## Jupyter MCP Server 2.3.15
 

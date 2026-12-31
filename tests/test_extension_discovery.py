@@ -208,7 +208,7 @@ class TestNamed:
 
 class TestWhatIsReallyInstalled:
     def test_nothing_written_for_another_host_is_registered(self, monkeypatch):
-        """With loro-sync installed, as it always is: its four extensions are
+        """With loro-sync installed, as it always is: what it publishes is
         on the group, and none of them is on this server."""
         monkeypatch.delenv(EXTENSIONS_ENV, raising=False)
         published = {
@@ -224,7 +224,7 @@ class TestWhatIsReallyInstalled:
         assert all(isinstance(each, JupyterMCPExtension) for each in others.values()), others
 
     def test_one_of_them_is_registered_when_named(self, monkeypatch):
-        monkeypatch.setenv(EXTENSIONS_ENV, "loro-sync-documents")
+        monkeypatch.setenv(EXTENSIONS_ENV, "loro-sync-notebooks")
         manager = ExtensionManager()
         manager.discover()
         others = [each for name, each in manager._extensions.items() if name != CORE]

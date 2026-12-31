@@ -19,7 +19,8 @@ from jupyter_mcp_server.tools._base import BaseTool, ServerMode
 
 #: Default largest file `download_file` returns, in bytes.
 DEFAULT_MAX_DOWNLOAD_BYTES = 256 * 1024
-#: Hard ceiling for `max_bytes`, and for a read of the file resource.
+#: Hard ceiling for `max_bytes`, so one call cannot pull an arbitrarily large file into the context,
+#: and for a read of the file resource.
 MAX_DOWNLOAD_BYTES = 10_000_000
 #: The file resource a non-text file is embedded as or linked to.
 FILE_RESOURCE = "jupyter-file://{+path}"
