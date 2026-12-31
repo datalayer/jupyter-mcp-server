@@ -873,6 +873,27 @@ def jupyter_server_short_cookie(jupyter_short_cookie_root_dir, tmp_path_factory)
     )
 
 
+@pytest.fixture(scope="session", autouse=True)
+def _test_http_servers_do_not_look_their_name_up():
+    """A stand-in HTTP server of a test binds without a reverse DNS lookup.
+
+    ``http.server.HTTPServer`` asks for the fully qualified name of its host
+    when it binds. On the macOS runners of CI the first such lookup of a
+    process took 35 seconds, in whichever test made a server first. Nothing
+    here reads the name.
+    """
+    import http.server
+    import socketserver
+
+    def server_bind(self):
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(http.server.HTTPServer, "server_bind", server_bind)
+        yield
+
+
 @pytest.fixture(autouse=True)
 def _no_cookie_fetch_without_a_server(request):
     """A test with no server does not wait for one to refuse a connection.

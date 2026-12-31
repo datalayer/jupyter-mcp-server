@@ -55,20 +55,20 @@ make build
 # Equivalent to: pip install build && python -m build .
 ```
 
-### Testing (CRITICAL: Use Long Timeouts)
+### Testing
 
 ```bash
-# Run tests using hatch (when available)
+# Every test once, in both server modes, in parallel (pytest-xdist)
 make test
-# Equivalent to: hatch test
 
-# Run tests directly with pytest (when network allows install)
-pytest .
+# One process, with the live log
+make test PYTEST_PARALLEL=
 
-# NEVER CANCEL: Test suite timing expectations
-# - Full test suite: Allow 15-20 minutes minimum
-# - Network-dependent tests may take longer
-# - Set timeout to 30+ minutes for safety
+# One file
+pytest tests/test_move_cell.py
+
+# Timing: the full suite takes two to four minutes on a four-core machine.
+# A worker starts its own Jupyter servers, each on its own port.
 ```
 
 **VALIDATION REQUIREMENT**: When testing is not possible due to network issues, verify at minimum:

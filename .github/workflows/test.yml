@@ -44,6 +44,9 @@ jobs:
           python-version: ${{ matrix.python-version }}
 
       - name: Smoke test (bare install)
+        # Once for an OS and a Python: of the two Windows jobs, the one with
+        # the lighter half of the tests.
+        if: matrix.shard != '1/2'
         run: |
           # uv resolves and installs in a fraction of the time pip takes.
           python -m pip install uv
@@ -62,6 +65,7 @@ jobs:
           # The optional extension. Its tests live beside it and are
           # collected by the root pytest run, so it has to be installed or
           # collection fails before a single test runs.
+          python -m pip install uv
           uv pip install --system ".[test,jupyterlab]" ./extensions/sandboxes
 
       - name: Test the extension
