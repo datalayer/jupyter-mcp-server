@@ -12,7 +12,7 @@ only. Upgrade with `pip install -U "jupyter-mcp-server>=2"`.
 
 :::
 
-## Jupyter MCP Server 2.3.13
+## Next release
 
 **Reactive cells.** A new toolset, `reactive`, answers stale kernel state:
 `reactive_run_cell` runs a cell and then every cell that reads what it
@@ -34,6 +34,8 @@ notebook whose outputs are current. Every run of a cell through this server
 is recorded for it, in memory, until the kernel restarts.
 
 On a host that serves toolsets by URL, `reactive` is opt-in (`/mcp?reactive`).
+
+## Jupyter MCP Server 2.3.13
 
 **Tasks are the MCP Tasks extension, served by `reactor_mcp_server`.** The
 server's own task code is removed: `execute_cell`, `insert_execute_code_cell`
