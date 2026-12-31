@@ -29,7 +29,6 @@ from pathlib import Path
 
 import nbformat
 import pytest
-import pytest_asyncio
 import requests
 from requests.exceptions import ConnectionError
 
@@ -90,6 +89,43 @@ def _find_free_port():
         s.bind(("", 0))
         s.listen(1)
         return s.getsockname()[1]
+
+
+def pytest_collection_modifyitems(config, items):
+    """Keep the files of one shard when ``TEST_SHARD`` says ``<n>/<of>``.
+
+    A CI job that cannot run every test in its time runs as several jobs,
+    each with one shard; together the shards run every test once. Whole files
+    go to a shard, the heaviest first, each to the lightest shard so far. A
+    test that asks for a server weighs more than one that does not. The
+    split depends only on what was collected, so every xdist worker of a job
+    makes the same one.
+    """
+    shard = os.environ.get("TEST_SHARD", "")
+    if not shard:
+        return
+    index, count = (int(part) for part in shard.split("/"))
+    if not 1 <= index <= count:
+        raise pytest.UsageError(f"TEST_SHARD={shard!r}: expected <n>/<of> with 1 <= n <= of")
+    weights: dict[str, int] = {}
+    for item in items:
+        file = item.nodeid.split("::", 1)[0]
+        with_server = any(
+            "server" in name or "mcp_client" in name for name in getattr(item, "fixturenames", ())
+        )
+        weights[file] = weights.get(file, 0) + (20 if with_server else 1)
+    loads = [0] * count
+    shard_of: dict[str, int] = {}
+    for file in sorted(weights, key=lambda file: (-weights[file], file)):
+        lightest = loads.index(min(loads))
+        shard_of[file] = lightest + 1
+        loads[lightest] += weights[file]
+    kept, left = [], []
+    for item in items:
+        (kept if shard_of[item.nodeid.split("::", 1)[0]] == index else left).append(item)
+    if left:
+        config.hook.pytest_deselected(items=left)
+        items[:] = kept
 
 
 # Test mode configuration - set to False to skip testing specific modes
@@ -579,19 +615,19 @@ def mcp_server_url(request):
 ###############################################################################
 
 
-@pytest_asyncio.fixture(scope="function")
-async def mcp_client(jupyter_mcp_server):
-    """An MCP client that can connect to the Jupyter MCP server
+@pytest.fixture(scope="function")
+def mcp_client(shared_jupyter_mcp_server):
+    """An MCP client of the standalone MCP server the worker shares.
 
-    This fixture provides an MCPClient instance configured to connect to
-    the standalone MCP server. It requires the test_common module.
+    The server starts the test with no notebook in use.
 
     Returns:
         MCPClient: Configured client for MCP protocol communication
     """
     from .test_common import MCPClient
 
-    return MCPClient(jupyter_mcp_server, token=JUPYTER_TOKEN)
+    _forget_used_notebooks_of_the_standalone_server(shared_jupyter_mcp_server)
+    return MCPClient(shared_jupyter_mcp_server, token=JUPYTER_TOKEN)
 
 
 @pytest.fixture(scope="function")
@@ -730,12 +766,12 @@ def jupyter_server_password(jupyter_password_root_dir):
     )
 
 
-@pytest.fixture(scope="function")
+@pytest.fixture(scope="module")
 def password_notebook(jupyter_password_root_dir):
     """Create a uniquely-named empty notebook in the password server's root dir.
 
-    Yields the notebook filename (relative to the server root). A unique name per
-    test avoids cross-test collisions on a shared hardcoded notebook path.
+    Yields the notebook filename (relative to the server root). One notebook
+    for the tests of a module, as one MCP server serves them.
     """
     notebook_name = f"password_test_{uuid.uuid4().hex[:8]}.ipynb"
     notebook_path = jupyter_password_root_dir / notebook_name
@@ -744,9 +780,14 @@ def password_notebook(jupyter_password_root_dir):
     remove_notebook_file(notebook_path)
 
 
-@pytest.fixture(scope="function")
+@pytest.fixture(scope="module")
 def jupyter_mcp_server_password(jupyter_server_password, password_notebook):
-    """Start a standalone MCP server that authenticates to Jupyter via password."""
+    """Start a standalone MCP server that authenticates to Jupyter via password.
+
+    One for the tests of a module: each of them checks that a request made
+    with the password's session is answered, which a server already started
+    shows as well as a new one.
+    """
     host = "localhost"
     port = _find_free_port()
     yield from _start_server(
