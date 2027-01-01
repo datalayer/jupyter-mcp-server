@@ -101,6 +101,11 @@ started automatically.
 
 On, the server starts a replacement and the call proceeds, as it used to.
 
+A sandbox provider can also end a sandbox while code is being sent to it. That
+call fails in both cases and says what the provider answered. Its code is not sent
+again, since it may have run before the sandbox ended. The capability decides what
+the *next* call does.
+
 Two things it deliberately does not govern. Attaching a kernel for the *first*
 time is not a restart — there was no session to lose — and is never refused.
 And `restart_notebook` is a caller asking for exactly this, so it is never

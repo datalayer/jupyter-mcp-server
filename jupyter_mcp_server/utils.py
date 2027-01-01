@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import nbformat
-from code_sandboxes import CodeSandboxClient
+from code_sandboxes import CodeSandboxClient, SandboxNotFoundError
 from mcp.types import ImageContent
 from reactor_mcp_server.extensions.tasks import current_task
 
@@ -25,6 +25,7 @@ from jupyter_mcp_server.capabilities import KERNEL_AUTO_RESTART
 from jupyter_mcp_server.capabilities import enabled as capabilities_enabled
 from jupyter_mcp_server.config import ALLOW_IMG_OUTPUT, caller_token
 from jupyter_mcp_server.hooks import HookEvent, HookRegistry
+from jupyter_mcp_server.sandbox_client import code_sandbox_gone, mark_code_sandbox_gone
 
 # Give the caller's deadline margin over the backend timeout: cell tools
 # interrupt at their deadline before the backend stops waiting, and execute_code
@@ -993,7 +994,12 @@ def code_sandbox_is_alive(code_sandbox: Any) -> bool:
     server side. For a Jupyter-backed sandbox the server's kernel list is the
     authority, the same check `use_notebook` and `execute_code` already make
     before they accept a caller-supplied kernel id.
+
+    A sandbox an execution already found deleted is dead, whatever its flag
+    says, and is not asked for again.
     """
+    if code_sandbox_gone(code_sandbox) is not None:
+        return False
     if not hasattr(code_sandbox, "is_alive") or not code_sandbox.is_alive():
         return False
     if getattr(code_sandbox, "variant", None) != "jupyter-server":
@@ -1024,6 +1030,41 @@ class KernelGoneError(RuntimeError):
     agent — believing in a session that no longer exists, and the next
     execution behaves as if there had never been one (#398).
     """
+
+
+def run_on_code_sandbox(
+    code_sandbox: Any, run: Callable[..., Any], *args: Any, **kwargs: Any
+) -> Any:
+    """Call `run`, which executes code on `code_sandbox`, in the calling thread.
+
+    Every execution of the tools goes through here. A provider ends a sandbox
+    on its own, when it is idle or at the end of its life, and this is where
+    that is learned: `SandboxNotFoundError` marks the sandbox as gone, so the
+    next call applies the restart policy (`ensure_code_sandbox_alive`) instead
+    of reaching for it again. The request is never sent again from here: the
+    code may have run before the sandbox ended.
+
+    Marked in the thread that runs the code, so an execution its caller has
+    stopped waiting for is noticed as well.
+
+    Raises:
+        KernelGoneError: The sandbox no longer exists.
+    """
+    try:
+        return run(*args, **kwargs)
+    except SandboxNotFoundError as error:
+        mark_code_sandbox_gone(code_sandbox, str(error))
+        next_step = (
+            "The next call starts a fresh one."
+            if capabilities_enabled(KERNEL_AUTO_RESTART)
+            else "Call restart_notebook to start a fresh one, or enable the "
+            "'kernel.auto-restart' capability to have replacements started automatically."
+        )
+        raise KernelGoneError(
+            f"The code sandbox is gone: {error} Its session — every variable, import and "
+            "definition — went with it. The code was not sent again: it may have run, in "
+            f"whole or in part, before the sandbox ended. {next_step}"
+        ) from error
 
 
 def ensure_code_sandbox_alive(
@@ -1259,6 +1300,8 @@ async def execute_cell_with_forced_sync(
     runner = cell_execution_client(kernel)
     execution_future = asyncio.create_task(
         asyncio.to_thread(
+            run_on_code_sandbox,
+            kernel,
             notebook.execute_cell,
             cell_index,
             runner,

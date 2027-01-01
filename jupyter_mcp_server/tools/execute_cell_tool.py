@@ -37,6 +37,7 @@ from jupyter_mcp_server.utils import (
     resolve_notebook_path,
     safe_extract_outputs,
     settle_timed_out_execution,
+    run_on_code_sandbox,
     track_pending_execution,
     wait_for_code_sandbox_idle,
     wait_for_execution,
@@ -666,6 +667,8 @@ class ExecuteCellTool(BaseTool):
                     runner = cell_execution_client(kernel)
                     execution_task = asyncio.create_task(
                         asyncio.to_thread(
+                            run_on_code_sandbox,
+                            kernel,
                             notebook.execute_cell,
                             cell_index,
                             runner,
