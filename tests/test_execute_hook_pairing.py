@@ -82,7 +82,7 @@ class _ExecutionStack:
     def __init__(self, results=(), get_error=None):
         self._results = iter(results)
         self._get_error = get_error
-        self.cancelled: list[str] = []
+        self.cancelled: list[tuple[str, str]] = []
 
     def put(self, kernel_id, code, metadata):
         return "request-id"
@@ -92,8 +92,9 @@ class _ExecutionStack:
             raise self._get_error
         return next(self._results, None)
 
-    def cancel(self, kernel_id):
-        self.cancelled.append(kernel_id)
+    async def cancel_request(self, kernel_id, request_id):
+        await asyncio.sleep(0.05)
+        self.cancelled.append((kernel_id, request_id))
 
 
 class _Extension:
@@ -181,7 +182,7 @@ async def test_timeout_fires_after_execute(handler):
     assert any("timed out" in str(output) for output in outputs)
     after = assert_paired(handler)
     assert isinstance(after["error"], TimeoutError)
-    assert stack.cancelled == ["kernel-1"]
+    assert stack.cancelled == [("kernel-1", "request-id")]
 
 
 @pytest.mark.asyncio
@@ -205,7 +206,34 @@ async def test_user_cancellation_fires_after_execute(handler):
 
     after = assert_paired(handler)
     assert isinstance(after["error"], asyncio.CancelledError)
-    assert stack.cancelled == ["kernel-1"]
+    assert stack.cancelled == [("kernel-1", "request-id")]
+
+
+@pytest.mark.asyncio
+async def test_second_cancellation_does_not_strand_the_run(handler):
+    """A caller that cancels again during the cleanup still gets the request
+    cancelled and the AFTER_EXECUTE fired."""
+    stack = _ExecutionStack(results=[])
+
+    task = asyncio.create_task(
+        execute_via_execution_stack(
+            serverapp=_ServerApp(stack),
+            kernel_id="kernel-1",
+            code="while True: pass",
+            timeout=300,
+            poll_interval=0.01,
+        )
+    )
+    await asyncio.sleep(0.05)
+    task.cancel()
+    await asyncio.sleep(0.01)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert_paired(handler)
+    await asyncio.sleep(0.1)
+    assert stack.cancelled == [("kernel-1", "request-id")]
 
 
 @pytest.mark.asyncio

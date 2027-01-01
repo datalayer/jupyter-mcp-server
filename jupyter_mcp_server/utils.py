@@ -1789,7 +1789,11 @@ async def execute_via_execution_stack(
                 f"cancelling kernel {kernel_id} execution"
             )
             try:
-                execution_stack.cancel(kernel_id)
+                # Shielded, as in _cancel_http_execution: a second cancellation
+                # must not strand the run, nor skip the AFTER_EXECUTE below.
+                await asyncio.shield(execution_stack.cancel_request(kernel_id, request_id))
+            except asyncio.CancelledError:
+                logger.info(f"Still cancelling execution request {request_id}, no longer waiting")
             except Exception as cancel_err:
                 logger.error(f"Failed to cancel execution on kernel {kernel_id}: {cancel_err}")
             # CancelledError does not reach the handler below (it is not an

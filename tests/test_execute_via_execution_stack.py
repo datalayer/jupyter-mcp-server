@@ -166,3 +166,33 @@ async def test_mapping_shaped_error_still_reports_ename_and_evalue():
             "traceback": ["Traceback line"],
         }
     ]
+
+
+@pytest.mark.asyncio
+async def test_a_timed_out_cell_stops_running_in_the_kernel(tmp_path):
+    """Against the real ExecutionStack and a real kernel: a stand-in stack does
+    not notice when the call that stops the cell never takes effect."""
+    from jupyter_server.services.kernels.kernelmanager import AsyncMappingKernelManager
+    from jupyter_server_nbmodel.execution_stack import ExecutionStack
+
+    kernel_manager = AsyncMappingKernelManager(connection_dir=str(tmp_path))
+    kernel_id = await kernel_manager.start_kernel(kernel_name="python3")
+    stack = ExecutionStack(kernel_manager, None)
+
+    async def run(code, timeout):
+        return await execute_via_execution_stack(
+            serverapp=_ServerApp(stack), kernel_id=kernel_id, code=code, timeout=timeout
+        )
+
+    try:
+        assert await run("print('ready')", 60) == ["ready\n"]
+
+        slow = "import time\nfor _ in range(60): time.sleep(1)\nfinished = True"
+        outputs = await run(slow, 1)
+        assert any("timed out" in str(output) for output in outputs)
+
+        # The kernel is free again: the next cell does not queue behind the loop.
+        assert await run("print('finished' in globals())", 20) == ["False\n"]
+    finally:
+        await kernel_manager.shutdown_kernel(kernel_id, now=True)
+        await stack.dispose()
