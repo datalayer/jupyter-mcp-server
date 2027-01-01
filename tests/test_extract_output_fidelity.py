@@ -107,3 +107,19 @@ def test_jpeg_and_gif_outputs_return_image_content():
     assert isinstance(gif_res, ImageContent)
     assert gif_res.mime_type == "image/gif"
     assert gif_res.data == "R0lGODlh"
+
+
+def test_empty_rich_text_does_not_shadow_text_plain():
+    # An empty Markdown/JSON representation carries no content; the readable
+    # text/plain must still surface instead of an empty string.
+    for rich, empties in (
+        ("text/markdown", ("", [])),
+        ("text/latex", ("", [])),
+        ("application/json", ("",)),
+    ):
+        for empty in empties:
+            output = {
+                "output_type": "execute_result",
+                "data": {"text/plain": "hello", rich: empty},
+            }
+            assert extract_output(output) == "hello"
