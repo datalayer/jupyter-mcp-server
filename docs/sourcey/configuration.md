@@ -21,7 +21,7 @@ All runtime settings live on the `JupyterMCPConfig` pydantic model ([`jupyter_mc
 | `code_sandbox_proxy_token` | str \| None | `None` | Proxy token for the Google Colab sandbox variant (colab-runtime-proxy-token). |
 | `code_sandbox_channels_url` | str \| None | `None` | For the 'google-colab' and 'kaggle' sandbox variants, the WebSocket channels URL of a running notebook session. When set, server_url and kernel_id are parsed from it. |
 | `sandbox_environment` | str \| None | `None` | Environment name for cloud sandboxes (e.g. Datalayer/Modal). |
-| `sandbox_gpu` | str \| None | `None` | GPU flavor / accelerator for sandbox engines that support it. Examples: Modal/Datalayer -> T4, A10G, A100, H100; Daytona -> H100, H200, RTX-4090; CoreWeave -> H100; Kaggle batch -> NvidiaTeslaT4, NvidiaTeslaP100 (aliases T4/P100). |
+| `sandbox_gpu` | str \| None | `None` | GPU flavor / accelerator for sandbox engines that support it. Examples: Modal/Datalayer -> T4, A10G, A100, H100; Daytona -> H100, RTX-PRO-6000, T4; CoreWeave -> H100; Kaggle batch -> NvidiaTeslaT4, NvidiaTeslaP100 (aliases T4/P100). |
 | `document_url` | str \| None | `None` | The document URL to use, or 'local' for direct serverapp access. Falls back to code_sandbox_url when unset. |
 | `document_id` | str \| None | `None` | The document id to use. Optional - if omitted, can list and select notebooks interactively |
 | `document_token` | str \| None | `None` | The document token to use for authentication |

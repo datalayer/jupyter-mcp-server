@@ -23,7 +23,7 @@ classifiers = [
     "Programming Language :: Python :: 3.13",
 ]
 dependencies = [
-    "code-sandboxes>=1.10.0",
+    "code-sandboxes>=1.14.0",
     "datalayer-reactor>=1.0.4",
     # The floor is the release that reads this entry-point group. Installed
     # beside a 2.1.x server, the group is never read: the extension is present,

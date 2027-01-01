@@ -404,7 +404,7 @@ class SandboxesExtension(JupyterMCPExtension):
                         "google-colab, jupyter-server, monty) for a GPU is "
                         "refused rather than quietly run on a CPU, so leave this "
                         "unset for them. Examples: modal/datalayer T4, A10G, "
-                        "A100, H100; daytona H100, H200, RTX-4090; coreweave "
+                        "A100, H100; daytona H100, RTX-PRO-6000, T4; coreweave "
                         "H100; kaggle NvidiaTeslaT4, NvidiaTeslaP100, or the "
                         "aliases T4/P100."
                     )
@@ -480,8 +480,8 @@ class SandboxesExtension(JupyterMCPExtension):
                     description=(
                         "Optional: how long the provider keeps the sandbox, in "
                         "seconds, after which it ends whether in use or not. On "
-                        "the datalayer variant it is the time reserved for it. "
-                        "Omit for the provider's default."
+                        "the datalayer variant it is the time reserved for it; "
+                        "daytona gives 86400 (24 hours) at most. Omit for the provider's default."
                     ),
                     ge=60,
                 ),

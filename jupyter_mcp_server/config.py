@@ -145,7 +145,7 @@ class JupyterMCPConfig(BaseModel):
         description=(
             "GPU flavor / accelerator for sandbox engines that support it. "
             "Examples: Modal/Datalayer -> T4, A10G, A100, H100; "
-            "Daytona -> H100, H200, RTX-4090; CoreWeave -> H100; "
+            "Daytona -> H100, RTX-PRO-6000, T4; CoreWeave -> H100; "
             "Kaggle batch -> NvidiaTeslaT4, NvidiaTeslaP100 (aliases T4/P100)."
         ),
     )

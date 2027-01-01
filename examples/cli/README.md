@@ -122,7 +122,7 @@ Variant-specific required environment variables:
 - `modal`: requires either (`MODAL_TOKEN_ID` + `MODAL_TOKEN_SECRET`) or a local
   Modal login in `~/.modal.toml` (for example after `modal token new`).
 - `daytona`: requires `DAYTONA_API_KEY`, or `DAYTONA_JWT_TOKEN` +
-  `DAYTONA_ORGANIZATION_ID`. Optional accelerator: `SANDBOX_GPU` (for example `H100`).
+  `DAYTONA_PROJECT_ID`. Optional accelerator: `SANDBOX_GPU` (for example `H100`).
 - `e2b`: requires `E2B_API_KEY`. Optional: `E2B_DOMAIN`.
 - `coreweave`: requires `CWSANDBOX_API_KEY`. Optional: `CWSANDBOX_BASE_URL`, and
   `SANDBOX_GPU` (for example `H100`) to run on a GPU.
@@ -145,7 +145,7 @@ Supported variables:
 - `SANDBOX_VARIANT` (optional; when unset, `make start` prompts and defaults to `none` = Jupyter kernels)
 - `CODE_SANDBOX_URL`, `CODE_SANDBOX_TOKEN`, `CODE_SANDBOX_ID`, `CODE_SANDBOX_PROXY_TOKEN`, `CODE_SANDBOX_CHANNELS_URL`, `KAGGLE_API_TOKEN`, `SANDBOX_GPU` (required for some variants)
 - `MODAL_TOKEN_ID`, `MODAL_TOKEN_SECRET` (required for Modal unless `~/.modal.toml` exists)
-- `DAYTONA_API_KEY`, or `DAYTONA_JWT_TOKEN` + `DAYTONA_ORGANIZATION_ID` (required for Daytona)
+- `DAYTONA_API_KEY`, or `DAYTONA_JWT_TOKEN` + `DAYTONA_PROJECT_ID` (required for Daytona)
 - `E2B_API_KEY`, `E2B_DOMAIN` (required for E2B; the domain is optional)
 - `CWSANDBOX_API_KEY`, `CWSANDBOX_BASE_URL` (required for CoreWeave; the base URL is optional)
 - `CLOUDFLARE_SANDBOX_API_URL`, `CLOUDFLARE_SANDBOX_API_KEY` (both required for Cloudflare)

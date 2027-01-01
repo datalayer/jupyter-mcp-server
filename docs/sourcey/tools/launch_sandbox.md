@@ -22,7 +22,7 @@ MCP_SERVER and JUPYTER_SERVER modes.
 | `timeout` | integer | no | `60` | Default execution timeout in seconds for this sandbox |
 | `environment` | string \| null | no | `null` | Optional sandbox environment name (common for datalayer/modal variants). On the datalayer variant this is a platform environment by name, such as ai-agents-env, or an environment somebody built, written 'account/name' — the account being a person's handle or an organization's. |
 | `environment_version` | string \| integer \| null | no | `null` | Which version of an 'account/name' environment to launch: its number, such as 3, or a version uid. Leave it unset to get the version its owner promoted, which is what you want unless you were asked for a particular one. Only the datalayer variant has versions; naming one for any other variant is refused rather than quietly ignored. |
-| `gpu` | string \| null | no | `null` | Optional GPU flavor / accelerator. Only coreweave, datalayer, daytona, kaggle and modal have a GPU; asking one of the others (e2b, cloudflare, docker, eval, google-colab, jupyter-server, monty) for a GPU is refused rather than quietly run on a CPU, so leave this unset for them. Examples: modal/datalayer T4, A10G, A100, H100; daytona H100, H200, RTX-4090; coreweave H100; kaggle NvidiaTeslaT4, NvidiaTeslaP100, or the aliases T4/P100. |
+| `gpu` | string \| null | no | `null` | Optional GPU flavor / accelerator. Only coreweave, datalayer, daytona, kaggle and modal have a GPU; asking one of the others (e2b, cloudflare, docker, eval, google-colab, jupyter-server, monty) for a GPU is refused rather than quietly run on a CPU, so leave this unset for them. Examples: modal/datalayer T4, A10G, A100, H100; daytona H100, RTX-PRO-6000, T4; coreweave H100; kaggle NvidiaTeslaT4, NvidiaTeslaP100, or the aliases T4/P100. |
 | `server_url` | string \| null | no | `null` | Code Sandbox proxy URL when using the google-colab or kaggle variant |
 | `kernel_id` | string \| null | no | `null` | Kernel ID when using the google-colab or kaggle variant |
 | `proxy_token` | string \| null | no | `null` | Google Colab code sandbox proxy token when using google-colab variant |
@@ -30,7 +30,7 @@ MCP_SERVER and JUPYTER_SERVER modes.
 | `token` | string \| null | no | `null` | Kaggle API token for the kaggle variant (falls back to KAGGLE_API_TOKEN) |
 | `python_version` | string \| null | no | `null` | Modal Python version override (e.g. 3.12). Only used for modal variant. |
 | `snapshot_name` | string \| null | no | `null` | Start from a saved snapshot instead of an empty sandbox, restoring the state it was taken in. Only the datalayer variant has snapshots; naming one for any other variant is refused rather than quietly started empty. |
-| `max_lifetime` | integer \| null | no | `null` | Optional: how long the provider keeps the sandbox, in seconds, after which it ends whether in use or not. On the datalayer variant it is the time reserved for it. Omit for the provider's default. |
+| `max_lifetime` | integer \| null | no | `null` | Optional: how long the provider keeps the sandbox, in seconds, after which it ends whether in use or not. On the datalayer variant it is the time reserved for it; daytona gives 86400 (24 hours) at most. Omit for the provider's default. |
 
 ## Output
 
