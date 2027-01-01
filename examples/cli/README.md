@@ -54,6 +54,18 @@ dependencies from `requirements.txt`: pydantic-ai 2.35 or later, whose MCP
 capability runs on fastmcp's client — fastmcp-slim 4.x, the line built on
 mcp 2 like the server, so both fit in one environment.
 
+To run code on a sandbox backend, name it: each one has an SDK of its own, which
+comes with an extra of `jupyter-mcp-server`. This installs the extra, and the
+`jupyter_mcp_sandboxes` extension from this checkout:
+
+```bash
+SANDBOX_VARIANT=daytona make install
+```
+
+Run it again after you update the checkout. For Daytona this is required:
+`code-sandboxes` 1.14 uses the v2 API of the Daytona SDK (2.24 or later), and a
+plain `make install` leaves an older SDK in place, which cannot start a sandbox.
+
 ### 2. Run everything
 
 ```bash
@@ -82,8 +94,8 @@ This will:
 1. Launch the pydantic-ai interactive CLI
 
 If you choose `none` (or press Enter), code execution uses standard Jupyter kernels.
-If you choose a concrete sandbox backend, make sure the `jupyter_mcp_sandboxes`
-extension is installed (`pip install jupyter_mcp_sandboxes`).
+If you choose a concrete sandbox backend, install it first with
+`SANDBOX_VARIANT=<variant> make install`.
 
 Press `Ctrl+C` to stop the CLI and both background servers.
 
@@ -121,7 +133,8 @@ Variant-specific required environment variables:
 - `kaggle`: defaults to batch mode (for example `KAGGLE_API_TOKEN` or Kaggle credentials). For interactive mode, set `CODE_SANDBOX_URL` and either `KAGGLE_API_TOKEN`/`CODE_SANDBOX_TOKEN` (create a new kernel) or `CODE_SANDBOX_ID`/`CODE_SANDBOX_CHANNELS_URL` (connect existing kernel). Optional accelerator: `SANDBOX_GPU` (for example `T4`, `P100`, `NvidiaTeslaT4`).
 - `modal`: requires either (`MODAL_TOKEN_ID` + `MODAL_TOKEN_SECRET`) or a local
   Modal login in `~/.modal.toml` (for example after `modal token new`).
-- `daytona`: requires `DAYTONA_API_KEY`, or `DAYTONA_JWT_TOKEN` +
+- `daytona`: requires the Daytona extra (`SANDBOX_VARIANT=daytona make install`) and
+  `DAYTONA_API_KEY`, or `DAYTONA_JWT_TOKEN` +
   `DAYTONA_PROJECT_ID`. Optional accelerator: `SANDBOX_GPU` (for example `H100`).
 - `e2b`: requires `E2B_API_KEY`. Optional: `E2B_DOMAIN`.
 - `coreweave`: requires `CWSANDBOX_API_KEY`. Optional: `CWSANDBOX_BASE_URL`, and
@@ -158,7 +171,7 @@ The CLI targets export Bedrock credentials from these environment variables:
 
 ## Files
 
-- `Makefile`: installs dependencies and orchestrates startup
+- `Makefile`: installs dependencies, the sandbox backend included, and orchestrates startup
 - `agent.py`: pydantic-ai CLI connected to Jupyter MCP Server via its `MCP` capability
 - `requirements.txt`: the example's dependencies
 - `test_agent.py`, `conftest.py`: the example's tests, see below

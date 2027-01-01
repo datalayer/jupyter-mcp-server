@@ -18,7 +18,7 @@ the code-sandboxes documentation.
 Install the E2B extra:
 
 ```bash
-pip install "jupyter-mcp-server[e2b]"
+pip install "jupyter-mcp-server[e2b]" jupyter_mcp_sandboxes
 ```
 
 Provide credentials through environment variables:
@@ -71,7 +71,7 @@ MCP client configuration:
 :::note
 
 Each execution context is a Jupyter kernel, so variables, imports and definitions
-persist across executions, and rich outputs — figures, HTML — come back as
-results, as they would from a local kernel.
+persist across executions. Figures come back as images. HTML does not: an MCP
+client receives its text alternative, or `[HTML Output]` when it has none.
 
 :::
