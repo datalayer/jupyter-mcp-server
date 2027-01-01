@@ -22,6 +22,7 @@ from reactor_mcp_server import oauth
 from reactor_mcp_server.extensions.tasks import TASKS_EXTENSION
 
 from jupyter_mcp_server import identity, server
+from jupyter_mcp_server.auth import JupyterAnonymousAuth
 from jupyter_mcp_server.identity import identity_from_access_token
 
 #: The two shapes of the Tasks extension: revision 2026-07-28, where the
@@ -265,6 +266,14 @@ def run_code_on(monkeypatch: Any, kernel: Kernel) -> None:
         return await kernel.execute(code)
 
     monkeypatch.setattr(server.ExecuteCodeTool, "execute", execute)
+
+    # The server's first call asks the Jupyter server for its cookie, and none
+    # runs here. Windows takes two seconds for each address of `localhost` to
+    # say so, longer than these tests wait for an answer.
+    def unreachable(self: Any) -> None:
+        raise RuntimeError("no Jupyter server runs in this test")
+
+    monkeypatch.setattr(JupyterAnonymousAuth, "login", unreachable)
 
 
 def envelope(
