@@ -105,7 +105,9 @@ async def test_a_short_execution_answers_the_plain_result_and_makes_no_task(
     served, kept = served_with(monkeypatch, None)
     kernel.finish()
     async with connected(served) as session:
-        answered = await asyncio.wait_for(session.call("execute_code", {"code": "x = 1"}), 2)
+        # Within the 5 seconds after which a run becomes a task, with room for
+        # the first call on a slow Windows runner.
+        answered = await asyncio.wait_for(session.call("execute_code", {"code": "x = 1"}), 4)
     assert answered["resultType"] == "complete"
     assert "x = 1 printed" in text_of(answered)
     assert "taskId" not in answered and "task" not in answered
