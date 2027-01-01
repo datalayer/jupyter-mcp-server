@@ -257,6 +257,58 @@ class TestWithHooksDecorator:
         assert written == [HookEvent.BEFORE_TOOL_CALL, HookEvent.AFTER_TOOL_CALL]
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("cancelled_by", ["request", "task"])
+    async def test_a_handler_that_hangs_does_not_hold_a_cancelled_call(
+        self, cancelled_by, monkeypatch, caplog
+    ):
+        """Nothing outside the shield can end that wait. The handler is given
+        up on, by name, and the ones after it still hear of the call."""
+        monkeypatch.setattr("jupyter_mcp_server.hooks.CANCELLED_CALL_HANDLER_TIMEOUT", 0.05)
+
+        class HangingAfter:
+            propagate_errors = False
+
+            async def on_event(self, event, **kwargs):
+                if event == HookEvent.AFTER_TOOL_CALL:
+                    await asyncio.Event().wait()
+
+        behind = MockHandler()
+        HookRegistry.get_instance().register(HangingAfter())
+        HookRegistry.get_instance().register(behind)
+        started = asyncio.Event()
+
+        @with_hooks("slow_tool")
+        async def slow_tool():
+            started.set()
+            await asyncio.Event().wait()
+
+        request = anyio.CancelScope()
+
+        async def call():
+            with request:
+                await slow_tool()
+
+        task = asyncio.create_task(call())
+        await started.wait()
+        if cancelled_by == "request":
+            request.cancel()
+        else:
+            task.cancel()
+        done, _ = await asyncio.wait({task}, timeout=2)
+        if not done:
+            task.cancel()
+        assert done, "the cancelled call is still waiting for the handler"
+
+        assert task.cancelled() if cancelled_by == "task" else request.cancelled_caught
+        assert [event for event, _ in behind.events] == [
+            HookEvent.BEFORE_TOOL_CALL,
+            HookEvent.AFTER_TOOL_CALL,
+        ]
+        [record] = [r for r in caplog.records if r.levelname == "ERROR"]
+        assert "HangingAfter" in record.getMessage()
+        assert "after_tool_call" in record.getMessage()
+
+    @pytest.mark.asyncio
     async def test_after_fired_once_when_cancelled_while_recording_a_result(self):
         """The tool finished: its AFTER is under way, and a second one would
         report the same call twice."""

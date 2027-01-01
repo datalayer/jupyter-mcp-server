@@ -81,8 +81,16 @@ ERROR Audit sink my_package.audit:MySink failed on after_tool_call;
       the call was not recorded
 ```
 
-If you are aggregating logs, alert on that line. It is the only signal that
-your record has a hole in it.
+A sink that takes more than 5 seconds to record a *cancelled* call is given up
+on, so that it cannot hold the call for ever. That is logged at `ERROR` too:
+
+```
+ERROR Audit sink my_package.audit:MySink did not finish after_tool_call
+      within 5 s and was cancelled
+```
+
+If you are aggregating logs, alert on those two lines. They are the only signal
+that your record has a hole in it.
 
 **A sink that cannot be loaded stops the server.** A misspelt class path, a
 module that will not import, a class with no `on_event` — each refuses at
