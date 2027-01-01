@@ -14,12 +14,14 @@ from mcp.types import ImageContent
 
 from jupyter_mcp_server.hooks import HookEvent, HookRegistry
 from jupyter_mcp_server.notebook_manager import NotebookManager
+from jupyter_mcp_server.sandbox_client import code_sandbox_gone
 from jupyter_mcp_server.tools._base import BaseTool, ServerMode
 from jupyter_mcp_server.utils import (
     KERNEL_TIMEOUT_GRACE_SECONDS,
     emit_execution_progress,
     interrupt_when_cancelled,
     release_borrowed_kernel_when_idle,
+    run_on_code_sandbox,
     settle_timed_out_execution,
     track_pending_execution,
     wait_for_execution,
@@ -133,8 +135,9 @@ class ExecuteCodeTool(BaseTool):
         else:
             code_sandbox_client = notebook_manager.get_code_sandbox(current_notebook)
 
-            if not code_sandbox_client:
-                # Ensure kernel is alive
+            if not code_sandbox_client or code_sandbox_gone(code_sandbox_client) is not None:
+                # None yet, or one an earlier call found deleted: start one, or
+                # say why not, as the restart policy has it.
                 code_sandbox_client = ensure_code_sandbox_alive_fn()
 
             if isinstance(code_sandbox_client, dict):
@@ -190,6 +193,8 @@ class ExecuteCodeTool(BaseTool):
         try:
             execution_task = asyncio.create_task(
                 asyncio.to_thread(
+                    run_on_code_sandbox,
+                    code_sandbox_client,
                     code_sandbox_client.execute,
                     code,
                     timeout=timeout + KERNEL_TIMEOUT_GRACE_SECONDS,

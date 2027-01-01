@@ -218,10 +218,13 @@ class SandboxesExtension(JupyterMCPExtension):
     def _is_reusable(client: Any, log: logging.Logger) -> bool:
         """Whether the selected client can actually run code.
 
+        One whose provider has ended its sandbox cannot, and is not asked.
         A client without ``is_alive`` is trusted (nothing to ask); a check
         that raises counts as dead — a client that cannot even answer the
         question is not one to bind a notebook to.
         """
+        if CodeSandboxManager.expired_reason(client) is not None:
+            return False
         is_alive = getattr(client, "is_alive", None)
         if is_alive is None:
             return True
@@ -404,7 +407,7 @@ class SandboxesExtension(JupyterMCPExtension):
                         "google-colab, jupyter-server, monty) for a GPU is "
                         "refused rather than quietly run on a CPU, so leave this "
                         "unset for them. Examples: modal/datalayer T4, A10G, "
-                        "A100, H100; daytona H100, H200, RTX-4090; coreweave "
+                        "A100, H100; daytona H100, RTX-PRO-6000, T4; coreweave "
                         "H100; kaggle NvidiaTeslaT4, NvidiaTeslaP100, or the "
                         "aliases T4/P100."
                     )
@@ -480,8 +483,8 @@ class SandboxesExtension(JupyterMCPExtension):
                     description=(
                         "Optional: how long the provider keeps the sandbox, in "
                         "seconds, after which it ends whether in use or not. On "
-                        "the datalayer variant it is the time reserved for it. "
-                        "Omit for the provider's default."
+                        "the datalayer variant it is the time reserved for it; "
+                        "daytona gives 86400 (24 hours) at most. Omit for the provider's default."
                     ),
                     ge=60,
                 ),

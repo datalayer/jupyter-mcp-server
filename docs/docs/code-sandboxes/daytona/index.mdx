@@ -1,9 +1,9 @@
 # Daytona Code Sandbox
 
 The Jupyter MCP Server can execute code in a [Daytona](https://www.daytona.io/docs/)
-cloud sandbox, with GPU and preemptible ("spot") GPU capacity available. Execution
-is routed through the
-[code-sandboxes](https://github.com/datalayer/code-sandboxes) `daytona` engine.
+cloud sandbox, with a GPU when you ask for one. Execution is routed through the
+[code-sandboxes](https://github.com/datalayer/code-sandboxes) `daytona` engine,
+which uses Daytona's v2 API (`code-sandboxes` 1.14.0 or later).
 
 :::tip
 
@@ -15,20 +15,27 @@ the code-sandboxes documentation.
 
 ## Requirements
 
-Install the Daytona extra:
+Install the Daytona extra and the sandboxes extension:
 
 ```bash
-pip install "jupyter-mcp-server[daytona]"
+pip install -U "jupyter-mcp-server[daytona]" jupyter_mcp_sandboxes
 ```
 
+The extra brings the Daytona SDK 2.24 or later. An environment that was set up
+for Daytona's earlier API keeps its old SDK until the extra is installed again:
+upgrading `jupyter-mcp-server` alone leaves it in place.
+
 Provide credentials through environment variables. An API key is enough on its
-own; a JWT token is read together with the organization it belongs to:
+own; a JWT token acts in a Daytona project, which has to be named with it:
 
 | Environment variable | Description |
 |----------------------|-------------|
 | `DAYTONA_API_KEY` | Daytona API key |
 | `DAYTONA_JWT_TOKEN` | Daytona JWT token, used instead of an API key |
-| `DAYTONA_ORGANIZATION_ID` | Organization the JWT token belongs to, required with it |
+| `DAYTONA_PROJECT_ID` | Project the JWT token acts in, required with it |
+
+`DAYTONA_ORGANIZATION_ID` is no longer read. `DAYTONA_API_URL` and
+`DAYTONA_TARGET` are refused when they are set: unset them.
 
 ## Configuration
 
@@ -48,16 +55,25 @@ jupyter mcp start \
   --port 4040
 ```
 
-Ask for a GPU with `SANDBOX_GPU` — for example `H100`, `H200` or `RTX-4090`.
+Ask for a GPU with `SANDBOX_GPU`: `H100`, `RTX-PRO-6000`, `T4` or `GB10`.
 Naming several, comma-separated, takes the first Daytona can find:
 
 ```bash
-SANDBOX_GPU=H100,H200
+SANDBOX_GPU=H100,RTX-PRO-6000
 ```
 
-Daytona also sells preemptible ("spot") GPU capacity, much cheaper than on-demand
-at the price of being reclaimed at any moment. It is chosen through the
-`code-sandboxes` API rather than through a `SANDBOX_*` variable.
+Daytona has GPUs on demand only. A GPU sandbox starts from the official Python
+image, which is brought in first, so it takes longer to start than one without.
+
+A Daytona sandbox lives 24 hours at most, and is deleted after 15 minutes
+without use. Keep work that has to last outside of it.
+
+A call that finds its sandbox deleted fails and says so. The code is not sent
+again, since it may have run before the sandbox ended. What the next call does is
+up to the [`kernel.auto-restart`](/operations/capabilities) capability: a fresh
+sandbox when it is on, and otherwise an error that asks for `restart_notebook`. A
+sandbox started with `launch_sandbox` is then `expired` in `list_sandboxes`:
+launch it again under the same name to replace it.
 
 MCP client configuration:
 
@@ -79,7 +95,23 @@ MCP client configuration:
 :::note
 
 Daytona's code interpreter holds a namespace, so variables, imports and
-definitions from one execution are still there in the next. Rich display data
-(figures, HTML) is not returned — outputs come back as text.
+definitions from one execution are still there in the next.
 
 :::
+
+## What an MCP client receives
+
+Daytona returns rich results, and the execution tools hand them to the client as
+text and images:
+
+| Result | What the client receives |
+|--------|--------------------------|
+| PNG, JPEG, GIF or WebP, a matplotlib figure for instance | An image. `[Image Output (PNG) - Image display disabled]`, with the format it has, when `ALLOW_IMG_OUTPUT=false` |
+| Markdown, LaTeX, JSON or plain text | That text, the first of them the result has |
+| HTML with one of these beside it, a pandas `DataFrame` for instance | The text, without the HTML |
+| HTML alone | The placeholder `[HTML Output]` |
+| Anything else, SVG for instance | A placeholder naming its MIME types |
+
+The HTML itself is never in the answer. `execute_cell` also writes the outputs of
+the cell into the notebook, where the HTML is kept and shown. With `execute_code`
+it is lost: print what you need, or write it to a file.

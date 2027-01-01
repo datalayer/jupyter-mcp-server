@@ -44,6 +44,7 @@ from loro_sync.protocol import CLOSE_OPEN_ELSEWHERE, KIND_NOTEBOOK, parse_room_p
 
 from .__version__ import __version__
 from .config import NOTEBOOKS, NOTEBOOKS_YJS, caller_token, get_config
+from .sandbox_client import code_sandbox_gone, forget_code_sandbox_gone
 
 if TYPE_CHECKING:
     from code_sandboxes import CodeSandboxClient
@@ -470,7 +471,9 @@ def _credential_fingerprint(token: str | None) -> str:
 
 
 def _code_sandbox_reports_alive(code_sandbox: Any) -> bool:
-    """Ask the sandbox object itself whether it is alive."""
+    """Ask the sandbox object itself whether it is alive, unless it is known to be gone."""
+    if code_sandbox_gone(code_sandbox) is not None:
+        return False
     return hasattr(code_sandbox, "is_alive") and bool(code_sandbox.is_alive())
 
 
@@ -1047,6 +1050,9 @@ class NotebookManager:
                 restart = getattr(code_sandbox, "restart", None)
                 if code_sandbox is not None and callable(restart):
                     restart()
+                    # The same client on a sandbox of its own again, when its
+                    # provider had ended the one before.
+                    forget_code_sandbox_gone(code_sandbox)
                     return True
                 return False
             except Exception:
@@ -1205,7 +1211,9 @@ class NotebookManager:
             if code_sandbox:
                 try:
                     if hasattr(code_sandbox, "is_alive"):
-                        kernel_status = "alive" if code_sandbox.is_alive() else "dead"
+                        kernel_status = (
+                            "alive" if _code_sandbox_reports_alive(code_sandbox) else "dead"
+                        )
                     elif isinstance(code_sandbox, dict) and kernel_manager is not None:
                         kernel_id = code_sandbox.get("id")
                         kernel_status = (

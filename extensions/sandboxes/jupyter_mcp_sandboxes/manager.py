@@ -11,11 +11,33 @@ kernels.
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
-from code_sandboxes import CodeSandboxClient, normalize_variant
+from code_sandboxes import CodeSandboxClient, SandboxNotFoundError, normalize_variant
 from jupyter_mcp_server.config import JUPYTER_SERVER_VARIANT
 from jupyter_mcp_server.utils import safe_extract_outputs
+
+logger = logging.getLogger(__name__)
+
+#: The mark the server leaves on a client whose sandbox its provider has ended
+#: (`jupyter_mcp_server.sandbox_client`). A notebook can run on a sandbox of
+#: this manager, and it is the same client: a cell that finds the sandbox
+#: deleted is what tells this manager, and the other way round. The name is
+#: written here rather than imported, so the extension still loads beside an
+#: older server.
+_GONE = "_mcp_gone"
+
+#: The status `list_sandboxes` gives a sandbox its provider has ended.
+EXPIRED = "expired"
+
+
+class SandboxExpiredError(RuntimeError):
+    """The sandbox of this name was ended by its provider.
+
+    Not a `ValueError`, which is how an unknown name is said and what
+    `use_sandbox` answers by looking the name up at the provider.
+    """
 
 
 class CodeSandboxManager:
@@ -45,7 +67,10 @@ class CodeSandboxManager:
         max_lifetime: float | None = None,
     ) -> dict[str, Any]:
         """Launch and register a new code sandbox."""
-        if sandbox_name in self._sandboxes:
+        # A name whose sandbox was ended by its provider is free again: what is
+        # launched under it is its replacement.
+        replaced = self._sandboxes.get(sandbox_name)
+        if replaced is not None and self.expired_reason(replaced) is None:
             raise ValueError(f"Sandbox '{sandbox_name}' already exists.")
         if max_lifetime is not None and max_lifetime <= 0:
             raise ValueError(f"max_lifetime is {max_lifetime}: a number of seconds above 0.")
@@ -166,8 +191,30 @@ class CodeSandboxManager:
         self._sandboxes[sandbox_name] = sandbox
         if self._active_name is None:
             self._active_name = sandbox_name
+        if replaced is not None:
+            try:
+                replaced.stop()
+            except Exception:
+                logger.debug("Could not release the expired sandbox", exc_info=True)
 
         return self._serialize(sandbox_name, sandbox)
+
+    @staticmethod
+    def expired_reason(sandbox: Any) -> str | None:
+        """What the provider said when it reported this sandbox ended, else ``None``.
+
+        What an execution already learned: the provider is asked nothing.
+        """
+        reason = getattr(sandbox, _GONE, None)
+        return reason if isinstance(reason, str) else None
+
+    def _expired(self, sandbox_name: str, reason: str) -> SandboxExpiredError:
+        return SandboxExpiredError(
+            f"Sandbox '{sandbox_name}' has expired: {reason} Its session went with it, every "
+            "variable, import and definition. To start a replacement under the same name, call "
+            f"launch_sandbox with sandbox_name '{sandbox_name}'. To go back to Jupyter kernels, "
+            "call use_sandbox with no name."
+        )
 
     def attach(
         self,
@@ -237,6 +284,9 @@ class CodeSandboxManager:
             return None
         if sandbox_name not in self._sandboxes:
             raise ValueError(f"Sandbox '{sandbox_name}' not found.")
+        reason = self.expired_reason(self._sandboxes[sandbox_name])
+        if reason is not None:
+            raise self._expired(sandbox_name, reason)
         self._active_name = sandbox_name
         return sandbox_name
 
@@ -250,14 +300,38 @@ class CodeSandboxManager:
         return self._sandboxes.get(self._active_name)
 
     def execute_on_active(self, code: str, timeout: int) -> list[str | Any]:
-        """Execute code on the active sandbox and return display-ready outputs."""
+        """Execute code on the active sandbox and return display-ready outputs.
+
+        The code is sent once. A run that printed nothing has no outputs, and
+        one whose sandbox turns out to be deleted is not sent again: it may
+        have run before the sandbox ended.
+
+        Raises:
+            SandboxExpiredError: The provider has ended the sandbox. It stays
+                selected, so that the code is never quietly run elsewhere.
+        """
         if not self._active_name or self._active_name not in self._sandboxes:
             raise ValueError("No active sandbox selected.")
 
-        sandbox = self._sandboxes[self._active_name]
+        sandbox_name = self._active_name
+        sandbox = self._sandboxes[sandbox_name]
+        reason = self.expired_reason(sandbox)
+        if reason is not None:
+            raise self._expired(sandbox_name, reason)
+        try:
+            return self._run(sandbox, code, timeout)
+        except SandboxNotFoundError as error:
+            setattr(sandbox, _GONE, str(error))
+            raise SandboxExpiredError(
+                f"{self._expired(sandbox_name, str(error))} The code was not sent again: it may "
+                "have run, in whole or in part, before the sandbox ended."
+            ) from error
 
-        # Prefer streaming when available to surface provider progress updates
-        # (for example Kaggle batch status transitions).
+    @staticmethod
+    def _run(sandbox: CodeSandboxClient, code: str, timeout: int) -> list[str | Any]:
+        """Run code on a sandbox, once."""
+        # Streamed, to surface provider progress updates (for example Kaggle
+        # batch status transitions).
         outputs: list[dict[str, Any]] = []
         for event in sandbox.execute_code_streaming(code, timeout=timeout):
             if hasattr(event, "line"):
@@ -291,21 +365,21 @@ class CodeSandboxManager:
                     }
                 )
 
-        if outputs:
-            return safe_extract_outputs(outputs)
-
-        reply = sandbox.execute(code, timeout=timeout)
-        return safe_extract_outputs(reply.get("outputs", []))
+        return safe_extract_outputs(outputs)
 
     def _serialize(self, name: str, sandbox: CodeSandboxClient) -> dict[str, Any]:
         info = sandbox.info
         config = sandbox.config
-        return {
+        reason = self.expired_reason(sandbox)
+        answer = {
             "name": name,
             "active": name == self._active_name,
             "sandbox_id": sandbox.id,
             "variant": getattr(info, "variant", None),
-            "status": getattr(info, "status", None),
+            "status": getattr(info, "status", None) if reason is None else EXPIRED,
             "environment": getattr(config, "environment", None) if config else None,
             "gpu": getattr(config, "gpu", None) if config else None,
         }
+        if reason is not None:
+            answer["status_reason"] = reason
+        return answer

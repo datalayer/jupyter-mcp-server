@@ -19,6 +19,10 @@ ROOT_DIR ?= ../../dev/content
 SANDBOX_VARIANT ?=
 PYTHON ?= python
 
+# The extra that brings the SDK of SANDBOX_VARIANT, empty for a variant that
+# needs none (none, jupyterhub, eval).
+SANDBOX_EXTRA = $(filter cloudflare coreweave datalayer daytona docker e2b google-colab kaggle modal monty,$(patsubst colab,google-colab,$(subst _,-,$(SANDBOX_VARIANT))))
+
 BEDROCK_ENV = \
 	AWS_ACCESS_KEY_ID=$${DATALAYER_BEDROCK_AWS_ACCESS_KEY_ID:-$${AWS_ACCESS_KEY_ID}} \
 	AWS_SECRET_ACCESS_KEY=$${DATALAYER_BEDROCK_AWS_SECRET_ACCESS_KEY:-$${AWS_SECRET_ACCESS_KEY}} \
@@ -32,7 +36,7 @@ help:
 	@echo "Jupyter MCP Server CLI Example"
 	@echo ""
 	@echo "Targets:"
-	@echo "  install  - Install example dependencies"
+	@echo "  install  - Install example dependencies, and those of SANDBOX_VARIANT when it is set"
 	@echo "  start    - Start JupyterLab, MCP server, and pydantic-ai CLI"
 	@echo "  start-noauth - Start everything with --insecure-mcp-noauth (local dev only)"
 	@echo "  start-noauth-agent - Run only the CLI against an existing no-auth MCP endpoint"
@@ -49,7 +53,7 @@ help:
 	@echo "  SANDBOX_VARIANT=$(SANDBOX_VARIANT)"
 
 install:
-	pip install -e ../..
+	pip install -e "../..$(if $(SANDBOX_EXTRA),[$(SANDBOX_EXTRA)])"$(if $(filter-out none,$(SANDBOX_VARIANT)), -e ../../extensions/sandboxes)
 	pip install -r requirements.txt
 
 test:

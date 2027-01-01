@@ -406,7 +406,7 @@ def server_callback(
             help=(
                 "GPU flavor / accelerator for sandbox engines that support it "
                 "(Modal/Datalayer examples: T4, A10G, A100, H100; "
-                "Daytona examples: H100, H200, RTX-4090; CoreWeave example: H100; "
+                "Daytona examples: H100, RTX-PRO-6000, T4; CoreWeave example: H100; "
                 "Kaggle batch examples: NvidiaTeslaT4, NvidiaTeslaP100, or aliases T4/P100)."
             ),
         ),
@@ -732,7 +732,7 @@ def start_command(
             help=(
                 "GPU flavor / accelerator for sandbox engines that support it "
                 "(Modal/Datalayer examples: T4, A10G, A100, H100; "
-                "Daytona examples: H100, H200, RTX-4090; CoreWeave example: H100; "
+                "Daytona examples: H100, RTX-PRO-6000, T4; CoreWeave example: H100; "
                 "Kaggle batch examples: NvidiaTeslaT4, NvidiaTeslaP100, or aliases T4/P100)."
             ),
         ),

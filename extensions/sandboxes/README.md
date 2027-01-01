@@ -32,8 +32,10 @@ Installing this extension exposes four additional MCP tools:
 - `launch_sandbox` — launch a code sandbox (`eval`, `docker`, `jupyter-server`,
   `datalayer`, `daytona`, `e2b`, `coreweave`, `cloudflare`, `google-colab`,
   `kaggle`, `monty`, `modal`).
-- `list_sandboxes` — list launched sandboxes and their state.
-- `use_sandbox` — select (or clear) the active sandbox used by `execute_code`.
+- `list_sandboxes` — list launched sandboxes and their state. One that an execution
+  found deleted by its provider is `expired`.
+- `use_sandbox` — select (or clear) the active sandbox used by `execute_code`. An
+  expired one is refused: `launch_sandbox` with the same name replaces it.
 - `terminate_sandbox` — stop and unregister a sandbox.
 
 It also lets `SANDBOX_VARIANT` route the standard notebook/cell execution tools

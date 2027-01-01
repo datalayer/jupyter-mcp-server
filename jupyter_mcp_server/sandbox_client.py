@@ -11,6 +11,32 @@ from typing import Any
 
 from code_sandboxes import CodeSandboxClient
 
+#: Set on a client once its provider has said the sandbox no longer exists. It
+#: is on the client, and not in a registry, because the notebooks and the
+#: sandboxes extension hold the same client: what one learns, both know. The
+#: extension reads and writes this name too (`jupyter_mcp_sandboxes.manager`).
+_GONE = "_mcp_gone"
+
+
+def mark_code_sandbox_gone(code_sandbox: Any, reason: str) -> None:
+    """Remember that the provider has ended this sandbox, and what it said."""
+    setattr(code_sandbox, _GONE, reason)
+
+
+def code_sandbox_gone(code_sandbox: Any) -> str | None:
+    """What the provider said when it reported this sandbox ended, else ``None``.
+
+    Reads what an execution already learned, and asks the provider nothing.
+    """
+    reason = getattr(code_sandbox, _GONE, None)
+    return reason if isinstance(reason, str) else None
+
+
+def forget_code_sandbox_gone(code_sandbox: Any) -> None:
+    """Forget the mark, for a client that was started again."""
+    if code_sandbox_gone(code_sandbox) is not None:
+        setattr(code_sandbox, _GONE, None)
+
 
 def create_jupyter_sandbox_client(
     *,

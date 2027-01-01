@@ -24,7 +24,7 @@ classifiers = [
   "Programming Language :: Python :: 3.13",
 ]
 dependencies = [
-    "code-sandboxes>=1.12.7",
+    "code-sandboxes>=1.14.0",
     "datalayer-reactor>=1.5.17",
     # The MCP extensions are reactor's: Tasks (io.modelcontextprotocol/tasks)
     # is `reactor_mcp_server.extensions.tasks`.

@@ -140,7 +140,7 @@ For deployments requiring granular control over document storage and code sandbo
 | `CODE_SANDBOX_PROXY_TOKEN` | Proxy token used by the `google-colab` sandbox variant (`colab-runtime-proxy-token`) | `ya29...` | `None` |
 | `CODE_SANDBOX_CHANNELS_URL` | For the `kaggle` and `google-colab` engines, notebook session websocket channels URL used to derive `CODE_SANDBOX_URL` and `CODE_SANDBOX_ID` | `wss://.../api/kernels/.../channels?...` | `None` |
 | `SANDBOX_ENVIRONMENT` | Environment name for cloud sandboxes (Datalayer/Modal) | `python-cpu-env` | `None` |
-| `SANDBOX_GPU` | GPU flavor / accelerator. Only `coreweave`, `datalayer`, `daytona`, `kaggle` and `modal` have a GPU; setting it for a variant that has none is refused when the sandbox starts, rather than quietly running on a CPU, so leave it unset for those. Modal/Datalayer examples: `T4`, `A10G`, `A100`, `H100`. Daytona examples: `H100`, `H200`, `RTX-4090`. CoreWeave example: `H100`. Kaggle batch examples: `NvidiaTeslaT4`, `NvidiaTeslaP100` (aliases `T4`, `P100` also supported). | `T4` | `None` |
+| `SANDBOX_GPU` | GPU flavor / accelerator. Only `coreweave`, `datalayer`, `daytona`, `kaggle` and `modal` have a GPU; setting it for a variant that has none is refused when the sandbox starts, rather than quietly running on a CPU, so leave it unset for those. Modal/Datalayer examples: `T4`, `A10G`, `A100`, `H100`. Daytona examples: `H100`, `RTX-PRO-6000`, `T4`. CoreWeave example: `H100`. Kaggle batch examples: `NvidiaTeslaT4`, `NvidiaTeslaP100` (aliases `T4`, `P100` also supported). | `T4` | `None` |
 
 ## Sandbox Variants
 
@@ -167,7 +167,7 @@ lifecycle tools and use any non-`jupyter-server` sandbox variant.
 | `docker` | Local Docker container running Jupyter | `jupyter-mcp-server[sandboxes]` | — |
 | `eval` | In-process `exec()` (development only) | `jupyter-mcp-server[sandboxes]` | — |
 | `datalayer` | Datalayer cloud code sandbox | `jupyter-mcp-server[sandboxes]` | `CODE_SANDBOX_URL`, `CODE_SANDBOX_TOKEN`, `SANDBOX_ENVIRONMENT` |
-| `daytona` | [Daytona](https://www.daytona.io/docs/) cloud sandbox | `jupyter-mcp-server[daytona]` | `DAYTONA_API_KEY`, or `DAYTONA_JWT_TOKEN` + `DAYTONA_ORGANIZATION_ID`. Optional accelerator: `SANDBOX_GPU`. |
+| `daytona` | [Daytona](https://www.daytona.io/docs/) cloud sandbox | `jupyter-mcp-server[daytona]` | `DAYTONA_API_KEY`, or `DAYTONA_JWT_TOKEN` + `DAYTONA_PROJECT_ID`. Optional accelerator: `SANDBOX_GPU`. |
 | `e2b` | [E2B](https://docs.e2b.dev/client) sandbox | `jupyter-mcp-server[e2b]` | `E2B_API_KEY`. Optional: `E2B_DOMAIN`. |
 | `coreweave` | [CoreWeave](https://docs.coreweave.com/products/sandboxes) sandbox | `jupyter-mcp-server[coreweave]` | `CWSANDBOX_API_KEY`. Optional: `CWSANDBOX_BASE_URL`, accelerator `SANDBOX_GPU`. |
 | `cloudflare` | [Cloudflare](https://developers.cloudflare.com/sandbox/) sandbox, reached through the sandbox bridge Worker | `jupyter-mcp-server[cloudflare]` | `CLOUDFLARE_SANDBOX_API_URL`, `CLOUDFLARE_SANDBOX_API_KEY` |
@@ -217,9 +217,9 @@ SANDBOX_VARIANT=modal
 ```bash
 SANDBOX_VARIANT=daytona
 DAYTONA_API_KEY=your-daytona-api-key
-# ...or a JWT token, which is read with the organization it belongs to:
+# ...or a JWT token, which acts in a project, named with it:
 # DAYTONA_JWT_TOKEN=your-daytona-jwt-token
-# DAYTONA_ORGANIZATION_ID=your-daytona-organization-id
+# DAYTONA_PROJECT_ID=your-daytona-project-id
 SANDBOX_GPU=H100
 ```
 

@@ -26,30 +26,6 @@ class _FakeStreamingSandbox:
         )
 
 
-class _FakeFallbackSandbox:
-    """Client whose stream is empty, so execute() supplies the outputs.
-
-    ``CodeSandboxClient.execute`` returns a Jupyter-shaped reply dict, not an
-    ExecutionResult.
-    """
-
-    def execute_code_streaming(self, code: str, timeout: int):
-        assert code == "print('hi')"
-        assert timeout == 10
-        return iter(())
-
-    def execute(self, code: str, timeout: int):
-        assert code == "print('hi')"
-        assert timeout == 10
-        return {
-            "execution_count": 1,
-            "status": "ok",
-            "outputs": [
-                {"output_type": "stream", "name": "stdout", "text": "fallback\n"},
-            ],
-        }
-
-
 def test_execute_on_active_prefers_streaming_path():
     manager = CodeSandboxManager()
     manager._active_name = "k1"
@@ -61,14 +37,3 @@ def test_execute_on_active_prefers_streaming_path():
     assert "submitted job" in text
     assert "status: RUNNING" in text
     assert "42" in text
-
-
-def test_execute_on_active_falls_back_to_execute_when_stream_is_empty():
-    manager = CodeSandboxManager()
-    manager._active_name = "k1"
-    manager._sandboxes["k1"] = _FakeFallbackSandbox()
-
-    outputs = manager.execute_on_active("print('hi')", timeout=10)
-
-    text = "\n".join(str(item) for item in outputs)
-    assert "fallback" in text
