@@ -201,9 +201,45 @@ class TestIPythonSyntax:
             ("files = !ls \\\n    -la\nn = len(files)", {"files", "n"}, {"len"}),
             ("if a:\n    !ls \\\n        -la\n    b = 1", {"b"}, {"a"}),
             ("!ls \\\n    -la\nr = (a\n     % b)", {"r"}, {"a", "b"}),
+            ("!pip install \\\r\n    pandas\r\nimport pandas as pd\r\n", {"pd"}, set()),
+            ("files = !ls \\\r\n    -la\r\nn = len(files)\r\n", {"files", "n"}, {"len"}),
+            ("# comment ending with \\\n%matplotlib inline\nx = 1", {"x"}, set()),
         ],
     )
     def test_magics_and_shell_lines_are_stepped_over(self, source, defs, refs):
+        assert names(source) == (defs, refs)
+
+    @pytest.mark.parametrize(
+        ("source", "defs", "refs"),
+        [
+            (
+                '%matplotlib inline\nprompt = f"""\n!Alert: {threshold}\n% done: {pct}\n"""\n',
+                {"prompt"},
+                {"threshold", "pct"},
+            ),
+            (
+                '%matplotlib inline\nprompt = f"""\nresult = !{val}\n"""\n',
+                {"prompt"},
+                {"val"},
+            ),
+            (
+                '%matplotlib inline\nnote = """\nstatus = %s"""\n',
+                {"note"},
+                set(),
+            ),
+            (
+                '%matplotlib inline\nmsg = """\n!line1 \\\n"""\nx = y\n',
+                {"msg", "x"},
+                {"y"},
+            ),
+            (
+                '%matplotlib inline\ns = """hello\nworld""" \\\n% name\n',
+                {"s"},
+                {"name"},
+            ),
+        ],
+    )
+    def test_multiline_strings_are_not_rewritten_beside_a_magic(self, source, defs, refs):
         assert names(source) == (defs, refs)
 
     def test_an_error_below_a_continued_command_keeps_its_line(self):

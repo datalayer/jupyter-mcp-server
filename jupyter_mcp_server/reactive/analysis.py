@@ -40,7 +40,6 @@ from __future__ import annotations
 import ast
 import builtins
 import hashlib
-import io
 import re
 import tokenize
 from collections import OrderedDict
@@ -56,11 +55,21 @@ MAX_SOURCE_CHARS = 200_000
 #: How many analyses are kept, by source hash.
 CACHE_SIZE = 4096
 
-#: Past this many lines, a cell the plain reading of IPython syntax cannot
-#: parse is not read a second time, line by line.
-_MAX_CAREFUL_LINES = 2000
-
 _PARSE_FLAGS = ast.PyCF_ONLY_AST | ast.PyCF_ALLOW_TOP_LEVEL_AWAIT
+
+#: Token kinds that open or close an interpolated string literal (f-strings in
+#: Python 3.12+, t-strings in Python 3.14+). On Python 3.11 these are empty and
+#: multiline f-strings tokenize as a single STRING token instead.
+_INTERP_STARTS: frozenset[int] = frozenset(
+    token
+    for name in ("FSTRING_START", "TSTRING_START")
+    if (token := getattr(tokenize, name, None)) is not None
+)
+_INTERP_ENDS: frozenset[int] = frozenset(
+    token
+    for name in ("FSTRING_END", "TSTRING_END")
+    if (token := getattr(tokenize, name, None)) is not None
+)
 
 #: ``name = !command`` and ``name = %magic``: IPython assigns the result.
 _ASSIGNED_MAGIC = re.compile(r"^(\s*[A-Za-z_][\w.,\s\[\]'\"]*=\s*)[!%].*$")
@@ -412,23 +421,78 @@ class _Names(ast.NodeVisitor):
         )
 
 
-def _starts_statement(before: list[str]) -> bool:
-    """Whether a line after the lines `before` starts a statement, rather
-    than continuing one: no bracket or string is left open above it, and the
-    line above does not end with a backslash."""
-    if before and before[-1].rstrip().endswith("\\"):
-        return False
-    try:
-        for _ in tokenize.generate_tokens(io.StringIO("\n".join(before) + "\n").readline):
-            pass
-    except tokenize.TokenError:
-        return False
-    except (SyntaxError, ValueError):
-        return True
-    return True
+def _strip_ipython_line(line: str) -> tuple[str, bool] | None:
+    """Rewrite a statement-start IPython line to inert Python, or return None.
+
+    Returns ``(replacement, continues_with_backslash)`` when ``line`` is a
+    ``%magic``/``!command``, an assigned magic, or a ``thing?`` help line.
+    """
+    stripped = line.lstrip()
+    indent = line[: len(line) - len(stripped)]
+    continued = line.rstrip("\r").endswith("\\")
+    if stripped.startswith(("%", "!")):
+        return f"{indent}pass", continued
+    assigned = _ASSIGNED_MAGIC.match(line)
+    if assigned:
+        return f"{assigned.group(1)}None", continued
+    helped = _HELP.match(line)
+    if helped:
+        return f"{helped.group(1)}pass", False
+    return None
 
 
-def _without_ipython_syntax(source: str, careful: bool = False) -> str:
+class _IPythonLineStripper:
+    """Single-pass tokenizer driver that replaces statement-start IPython lines."""
+
+    def __init__(self, raw_lines: list[str]) -> None:
+        self._raw_lines = raw_lines
+        self.out: list[str] = []
+        self._index = 0
+        self._paren_depth = 0
+        self._interp_depth = 0
+        self._line_ended = True
+        self._continued_magic = False
+
+    def readline(self) -> str:
+        if self._index >= len(self._raw_lines):
+            return ""
+        line = self._raw_lines[self._index]
+        self._index += 1
+        if self._continued_magic:
+            self._continued_magic = line.rstrip("\r").endswith("\\")
+            line = ""
+        elif self._line_ended and self._paren_depth == 0 and self._interp_depth == 0:
+            rewritten = _strip_ipython_line(line)
+            if rewritten is not None:
+                line, self._continued_magic = rewritten
+        self.out.append(line)
+        self._line_ended = False
+        return line + ("\n" if self._index < len(self._raw_lines) else "")
+
+    def _observe(self, token: tokenize.TokenInfo) -> None:
+        kind = token.type
+        if kind == tokenize.OP:
+            if token.string in "([{":
+                self._paren_depth += 1
+            elif token.string in ")]}" and self._paren_depth > 0:
+                self._paren_depth -= 1
+        elif kind in _INTERP_STARTS:
+            self._interp_depth += 1
+        elif kind in _INTERP_ENDS and self._interp_depth > 0:
+            self._interp_depth -= 1
+        elif kind in (tokenize.NEWLINE, tokenize.NL):
+            self._line_ended = True
+
+    def run(self) -> str:
+        try:
+            for token in tokenize.generate_tokens(self.readline):
+                self._observe(token)
+        except (tokenize.TokenError, IndentationError):
+            self.out.extend(self._raw_lines[self._index :])
+        return "\n".join(self.out)
+
+
+def _without_ipython_syntax(source: str) -> str:
     """The source with the lines only IPython understands made inert.
 
     ``%magic`` and ``!command`` lines become ``pass``, ``x = !command``
@@ -436,40 +500,11 @@ def _without_ipython_syntax(source: str, careful: bool = False) -> str:
     line so that the line numbers of an error stay true. The lines a trailing
     backslash adds to a magic or a command are part of it: they become empty.
 
-    Args:
-        careful: Leave a ``%`` or ``!`` line that continues a Python
-            expression as it is (a modulo at the start of a line, in
-            brackets). Each such line costs a tokenizing of what is above it, so
-            this is the second try, for the cells the plain one cannot read.
+    Driven by ``tokenize.generate_tokens`` in a single pass so lines inside
+    multiline strings (including f-strings) or continuing a Python expression
+    (inside brackets or after a line-continuation backslash) are left intact.
     """
-    lines = []
-    continued = False
-    for line in source.split("\n"):
-        if continued:
-            continued = line.endswith("\\")
-            lines.append("")
-            continue
-        stripped = line.lstrip()
-        indent = line[: len(line) - len(stripped)]
-        if stripped.startswith(("%", "!")):
-            if careful and not _starts_statement(lines):
-                # The line continues a Python expression: `% b)` is a modulo.
-                lines.append(line)
-                continue
-            lines.append(f"{indent}pass")
-            continued = line.endswith("\\")
-            continue
-        assigned = _ASSIGNED_MAGIC.match(line)
-        if assigned:
-            lines.append(f"{assigned.group(1)}None")
-            continued = line.endswith("\\")
-            continue
-        helped = _HELP.match(line)
-        if helped:
-            lines.append(f"{helped.group(1)}pass")
-            continue
-        lines.append(line)
-    return "\n".join(lines)
+    return _IPythonLineStripper(source.split("\n")).run()
 
 
 def _parse(source: str) -> ast.Module:
@@ -479,15 +514,7 @@ def _parse(source: str) -> ast.Module:
         cleaned = _without_ipython_syntax(source)
         if cleaned == source:
             raise
-        try:
-            return compile(cleaned, "<cell>", "exec", flags=_PARSE_FLAGS, dont_inherit=True)
-        except SyntaxError:
-            if source.count("\n") > _MAX_CAREFUL_LINES:
-                raise
-            careful = _without_ipython_syntax(source, careful=True)
-            if careful in (cleaned, source):
-                raise
-            return compile(careful, "<cell>", "exec", flags=_PARSE_FLAGS, dont_inherit=True)
+        return compile(cleaned, "<cell>", "exec", flags=_PARSE_FLAGS, dont_inherit=True)
 
 
 def _analyze(source: str, digest: str) -> CellAnalysis:
