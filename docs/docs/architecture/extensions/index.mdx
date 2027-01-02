@@ -495,7 +495,8 @@ one the recovery path can never replace.
 
 **`intercept_execute_code(code, timeout)`** — asked before the kernel-backed
 path runs. It answers `None` when no sandbox is selected, and otherwise runs
-the code on the active one.
+the code on the active one: in a thread, so the server goes on serving other
+calls, and after any run that sandbox is still busy with.
 
 ```mermaid
 flowchart TB

@@ -312,9 +312,13 @@ class CodeSandboxManager:
         """
         if not self._active_name or self._active_name not in self._sandboxes:
             raise ValueError("No active sandbox selected.")
+        return self.execute_on(self._active_name, code, timeout)
 
-        sandbox_name = self._active_name
-        sandbox = self._sandboxes[sandbox_name]
+    def execute_on(self, sandbox_name: str, code: str, timeout: int) -> list[str | Any]:
+        """Execute code on the sandbox of this name, as `execute_on_active` does."""
+        sandbox = self._sandboxes.get(sandbox_name)
+        if sandbox is None:
+            raise ValueError(f"Sandbox '{sandbox_name}' not found.")
         reason = self.expired_reason(sandbox)
         if reason is not None:
             raise self._expired(sandbox_name, reason)

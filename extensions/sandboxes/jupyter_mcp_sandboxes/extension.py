@@ -12,7 +12,9 @@ non-``jupyter-server`` sandbox variants.
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import math
 from typing import Annotated, Any, Literal
 
 from code_sandboxes import normalize_variant
@@ -35,7 +37,12 @@ from jupyter_mcp_server.extensions import JupyterMCPExtension
 from jupyter_mcp_server.hooks import with_hooks
 from jupyter_mcp_server.results import ToolAnswer, structured
 from jupyter_mcp_server.server_context import ServerContext
-from jupyter_mcp_server.utils import safe_notebook_operation
+from jupyter_mcp_server.utils import (
+    interrupt_when_cancelled,
+    safe_notebook_operation,
+    track_pending_execution,
+    wait_for_code_sandbox_idle,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -309,12 +316,30 @@ class SandboxesExtension(JupyterMCPExtension):
     async def intercept_execute_code(
         self, code: str, timeout: int
     ) -> list[Any] | None:
-        """Route execute_code to the active sandbox when one is selected."""
-        if not self._manager.get_active_name():
+        """Route execute_code to the active sandbox when one is selected.
+
+        The run blocks until the sandbox has answered, so it has a thread of
+        its own: the server goes on serving every other call meanwhile.
+        """
+        # Read once: the code runs on the sandbox selected when it was sent,
+        # even if another one is selected while it waits its turn.
+        sandbox_name = self._manager.get_active_name()
+        if not sandbox_name:
             return None
+        sandbox = self._manager.get_active()
 
         async def _execute_in_active_sandbox() -> list[Any]:
-            return self._manager.execute_on_active(code=code, timeout=timeout)
+            # One run at a time on a sandbox, a notebook's cells included. The
+            # run ahead has a timeout of its own, so there is none on the wait.
+            await wait_for_code_sandbox_idle(sandbox, max_wait_seconds=math.inf)
+            execution = asyncio.create_task(
+                asyncio.to_thread(self._manager.execute_on, sandbox_name, code, timeout)
+            )
+            track_pending_execution(sandbox, execution)
+            interrupt_when_cancelled(sandbox)
+            # Shielded: cancelling this call does not stop the thread, and the
+            # sandbox is busy until the thread is done.
+            return await asyncio.shield(execution)
 
         return await safe_notebook_operation(_execute_in_active_sandbox, max_retries=1)
 
