@@ -12,7 +12,7 @@ only. Upgrade with `pip install -U "jupyter-mcp-server>=2"`.
 
 :::
 
-## Unreleased
+## Jupyter MCP Server 2.3.18
 
 **`use_notebook` no longer starts a kernel implicitly.** With neither `kernel_id`,
 an active `use_sandbox` selection, nor a live Jupyter session for the notebook,
@@ -22,6 +22,24 @@ kernel) and `JUPYTER_SERVER` `mode="create"` (#551). Pass `kernel_id="NEW"`,
 call `use_sandbox`, or run a cell to start one on demand; calling
 `restart_notebook` in `MCP_SERVER` mode before a kernel is attached now explains
 that no kernel is attached yet.
+
+**Daytona runs on its v2 API.** Requires `code-sandboxes` 1.14.0. Its GPUs are
+`H100`, `RTX-PRO-6000`, `T4` and `GB10`; `H200` and `RTX-4090` are gone. A JWT
+token is read with `DAYTONA_PROJECT_ID`, where it was `DAYTONA_ORGANIZATION_ID`,
+and a sandbox lives 24 hours at most (#596).
+
+**A sandbox its provider has ended is said to be gone.** The call that finds it
+deleted fails with what the provider answered, and its code is not sent again,
+since it may have run. The next call follows the
+[`kernel.auto-restart`](/operations/capabilities) capability. With
+`jupyter-mcp-sandboxes` 0.2.10, `list_sandboxes` shows such a sandbox as
+`expired`, and `launch_sandbox` can take its name again (#596).
+
+**The reactive tools read cells with magics correctly.** In a cell with a line
+magic or a shell command, a line inside a multiline string that starts with `!`
+or `%` is no longer taken for one, so the variables an f-string uses there are
+found. A magic continued with a backslash is read with Windows line endings too
+(#600).
 
 ## Jupyter MCP Server 2.3.17
 

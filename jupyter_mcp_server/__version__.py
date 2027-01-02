@@ -4,4 +4,4 @@
 
 """Jupyter MCP Server."""
 
-__version__ = "2.3.17"
+__version__ = "2.3.18"
