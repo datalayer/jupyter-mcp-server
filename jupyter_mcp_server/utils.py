@@ -77,10 +77,15 @@ def get_mimebundle_text(bundle: dict[str, Any] | None, default: str | None = Non
         value = bundle[mimetype]
         if mimetype == "application/json" and not isinstance(value, str):
             try:
-                return json.dumps(value, indent=2, ensure_ascii=False)
+                text = json.dumps(value, indent=2, ensure_ascii=False)
             except (TypeError, ValueError):
-                return _coerce_bundle_text(value)
-        return _coerce_bundle_text(value)
+                text = _coerce_bundle_text(value)
+        else:
+            text = _coerce_bundle_text(value)
+        # An empty richer representation (an empty Markdown/JSON display)
+        # carries no content, so it must not shadow a readable text/plain.
+        if text.strip():
+            return text
 
     return default
 
