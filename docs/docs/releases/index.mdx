@@ -12,6 +12,17 @@ only. Upgrade with `pip install -U "jupyter-mcp-server>=2"`.
 
 :::
 
+## Unreleased
+
+**`use_notebook` no longer starts a kernel implicitly.** With neither `kernel_id`,
+an active `use_sandbox` selection, nor a live Jupyter session for the notebook,
+`use_notebook` now leaves the notebook without a kernel in both `MCP_SERVER`
+(regardless of `--start-new-code-sandbox`, which now governs only the startup
+kernel) and `JUPYTER_SERVER` `mode="create"` (#551). Pass `kernel_id="NEW"`,
+call `use_sandbox`, or run a cell to start one on demand; calling
+`restart_notebook` in `MCP_SERVER` mode before a kernel is attached now explains
+that no kernel is attached yet.
+
 ## Jupyter MCP Server 2.3.17
 
 **A short execution answers at once.** To a client that speaks

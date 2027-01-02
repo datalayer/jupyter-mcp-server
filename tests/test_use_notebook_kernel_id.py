@@ -94,8 +94,11 @@ async def test_use_notebook__binds_the_requested_kernel(
 
 
 @pytest.mark.asyncio
-async def test_use_notebook__without_kernel_id_stays_lazy(recorded_sandbox_kwargs):
-    set_config(code_sandbox_url=SANDBOX_URL, start_new_code_sandbox=False)
+@pytest.mark.parametrize("start_new_code_sandbox", [False, True])
+async def test_use_notebook__without_kernel_id_stays_lazy(
+    recorded_sandbox_kwargs, start_new_code_sandbox
+):
+    set_config(code_sandbox_url=SANDBOX_URL, start_new_code_sandbox=start_new_code_sandbox)
     notebook_manager = NotebookManager()
 
     await _use_notebook(notebook_manager, None)

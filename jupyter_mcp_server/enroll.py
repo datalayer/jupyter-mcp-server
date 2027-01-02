@@ -8,7 +8,13 @@ import logging
 from typing import Any
 
 from jupyter_mcp_server.notebook_manager import NotebookManager
-from jupyter_mcp_server.tools.use_notebook_tool import UseNotebookTool
+from jupyter_mcp_server.tools._base import ServerMode
+from jupyter_mcp_server.tools.use_notebook_tool import (
+    NEW_KERNEL_ID,
+    UseNotebookTool,
+    _list_sessions,
+    _session_kernel_id_for_path,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -76,9 +82,33 @@ async def auto_enroll_document(
                 f"Auto-enrolling document '{config.document_id}' with existing kernel '{kernel_id_to_use}'"
             )
         elif config.start_new_code_sandbox:
-            # User wants a new kernel created
-            kernel_id_to_use = None  # Will trigger new kernel creation in use_notebook_tool
-            logger.info(f"Auto-enrolling document '{config.document_id}' with new kernel")
+            # Reuse a live Jupyter session on this notebook first; otherwise ask
+            # use_notebook_tool to start a new startup kernel.
+            uses_sandbox = getattr(config, "uses_sandbox_variant", None)
+            is_sandbox_variant = callable(uses_sandbox) and uses_sandbox()
+            session_source = None
+            if (
+                server_context.mode == ServerMode.MCP_SERVER
+                and server_context.sandbox_server_client is not None
+                and not is_sandbox_variant
+            ):
+                session_source = getattr(server_context.sandbox_server_client, "sessions", None)
+            elif server_context.mode == ServerMode.JUPYTER_SERVER:
+                session_source = server_context.session_manager
+
+            session_kernel_id = None
+            if session_source is not None:
+                sessions = await _list_sessions(session_source)
+                session_kernel_id = _session_kernel_id_for_path(sessions, config.document_id)
+
+            if session_kernel_id is not None:
+                kernel_id_to_use = None
+                logger.info(
+                    f"Auto-enrolling document '{config.document_id}' reusing existing session kernel '{session_kernel_id}'"
+                )
+            else:
+                kernel_id_to_use = NEW_KERNEL_ID
+                logger.info(f"Auto-enrolling document '{config.document_id}' with new kernel")
 
         # Use the use_notebook_tool to properly enroll the notebook with kernel
         result = await use_notebook_tool.execute(

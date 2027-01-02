@@ -19,7 +19,7 @@ from jupyter_mcp_server import server
 from jupyter_mcp_server.config import reset_config, set_config
 from jupyter_mcp_server.notebook_manager import NotebookManager
 from jupyter_mcp_server.tools._base import ServerMode
-from jupyter_mcp_server.tools.use_notebook_tool import UseNotebookTool
+from jupyter_mcp_server.tools.use_notebook_tool import NEW_KERNEL_ID, UseNotebookTool
 
 SANDBOX_URL = "http://sandbox.example"
 NB_PATH = "projects/demo/notebook.ipynb"
@@ -77,6 +77,7 @@ def recorded_sandbox_kwargs(monkeypatch):
     )
     with patch("jupyter_mcp_server.extensions.get_extension_manager") as manager:
         manager.return_value.create_code_sandbox.return_value = None
+        manager.return_value.create_new_code_sandbox.return_value = None
         manager.return_value.get_active_code_sandbox.return_value = None
         yield seen
 
@@ -107,7 +108,7 @@ def test_the_factory_forwards_the_notebook_path(monkeypatch, recorded_sandbox_kw
 async def test_use_notebook_starts_the_kernel_in_the_notebook_directory(
     monkeypatch, recorded_sandbox_kwargs
 ):
-    """The eager path, taken whenever --start-new-code-sandbox is on (the default)."""
+    """When a caller asks for a new kernel (kernel_id='NEW'), it starts in the notebook dir."""
     set_config(code_sandbox_url=SANDBOX_URL, start_new_code_sandbox=True)
     monkeypatch.setattr(
         "jupyter_mcp_server.server_context.ServerContext.get_instance",
@@ -128,6 +129,7 @@ async def test_use_notebook_starts_the_kernel_in_the_notebook_directory(
         notebook_path=NB_PATH,
         use_mode="connect",
         code_sandbox_url=SANDBOX_URL,
+        kernel_id=NEW_KERNEL_ID,
     )
 
     assert recorded_sandbox_kwargs["path"] == NB_PATH

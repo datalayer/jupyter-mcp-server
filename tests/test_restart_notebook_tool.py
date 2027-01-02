@@ -158,3 +158,22 @@ async def test_restart_live_kernel_is_unchanged():
     assert "restarted successfully" in result
     assert nm.get_code_sandbox_id("nb") == "live"
     assert km.started_paths == []  # no new kernel provisioned
+
+
+@pytest.mark.asyncio
+async def test_restart_mcp_server_without_kernel_reports_clear_guidance():
+    """In MCP_SERVER mode, a lazily opened notebook has no kernel yet;
+    restart_notebook must say so plainly and explain how to attach/start one (#551)."""
+    nm = NotebookManager()
+    nm.add_notebook("nb", None, server_url="http://localhost:8888", token=None, path="nb.ipynb")
+
+    result = await RestartNotebookTool().execute(
+        mode=ServerMode.MCP_SERVER,
+        notebook_manager=nm,
+        notebook_name="nb",
+    )
+
+    assert "no kernel" in result.lower()
+    assert 'kernel_id="NEW"' in result
+    assert "use_sandbox" in result
+    assert "not support restart" not in result

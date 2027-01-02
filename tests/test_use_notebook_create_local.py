@@ -14,7 +14,7 @@ import pytest
 
 from jupyter_mcp_server.notebook_manager import NotebookManager
 from jupyter_mcp_server.tools._base import ServerMode
-from jupyter_mcp_server.tools.use_notebook_tool import UseNotebookTool
+from jupyter_mcp_server.tools.use_notebook_tool import NEW_KERNEL_ID, UseNotebookTool
 
 
 class RecordingContentsManager:
@@ -64,22 +64,24 @@ class RecordingSessionManager:
         return {"id": "session-1"}
 
 
-async def _create_notebook():
+async def _create_notebook(kernel_id=None):
     """Create 'nb.ipynb' over the JUPYTER_SERVER path, returning the recorded
     manager events and the contents_manager that saw the create call."""
     events = []
     contents_manager = RecordingContentsManager(events)
-    await UseNotebookTool().execute(
+    notebook_manager = NotebookManager()
+    reply = await UseNotebookTool().execute(
         mode=ServerMode.JUPYTER_SERVER,
         contents_manager=contents_manager,
         kernel_manager=RecordingKernelManager(events),
         session_manager=RecordingSessionManager(events),
-        notebook_manager=NotebookManager(),
+        notebook_manager=notebook_manager,
         notebook_name="nb",
         notebook_path="nb.ipynb",
         use_mode="create",
+        kernel_id=kernel_id,
     )
-    return events, contents_manager
+    return events, contents_manager, notebook_manager, reply
 
 
 @pytest.mark.asyncio
@@ -87,7 +89,7 @@ async def test_create_passes_the_skeleton_to_the_contents_manager():
     """The notebook skeleton use_notebook builds must reach the local contents
     manager, so that creating a notebook produces the same file in
     JUPYTER_SERVER mode as it does over HTTP in MCP_SERVER mode."""
-    _events, contents_manager = await _create_notebook()
+    _events, contents_manager, _notebook_manager, _reply = await _create_notebook()
 
     assert len(contents_manager.new_calls) == 1
     model, path = contents_manager.new_calls[0]
@@ -97,11 +99,25 @@ async def test_create_passes_the_skeleton_to_the_contents_manager():
 
 
 @pytest.mark.asyncio
+async def test_create_without_kernel_stays_lazy():
+    """In JUPYTER_SERVER mode, use_mode='create' without kernel_id or an active
+    sandbox creates and registers the notebook without starting a kernel (#551)."""
+    events, contents_manager, notebook_manager, reply = await _create_notebook()
+
+    assert [path for _model, path in contents_manager.new_calls] == ["nb.ipynb"]
+    assert events == ["new"]
+    assert notebook_manager.get_code_sandbox("nb") is None
+    assert "no kernel was created" in reply
+
+
+@pytest.mark.asyncio
 async def test_create_writes_the_notebook_before_starting_a_session_on_it():
     """A Jupyter session must never be created for a notebook path that does
     not exist yet, so the file is written before the kernel and session that
     point at it."""
-    events, _contents_manager = await _create_notebook()
+    events, _contents_manager, _notebook_manager, _reply = await _create_notebook(
+        kernel_id=NEW_KERNEL_ID
+    )
 
     assert events.index("new") < events.index("create_session")
     assert events.index("new") < events.index("start_kernel")
@@ -123,6 +139,7 @@ async def test_create_starts_the_kernel_in_the_notebook_directory():
         notebook_name="nested",
         notebook_path="projects/demo/notebook.ipynb",
         use_mode="create",
+        kernel_id=NEW_KERNEL_ID,
     )
 
     assert kernel_manager.start_kernel_calls == ["projects/demo/notebook.ipynb"]

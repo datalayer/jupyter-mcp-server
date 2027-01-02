@@ -496,8 +496,10 @@ async def test_multi_notebook_operations(mcp_client_parametrized: MCPClient):
     marker_b = f"# This is notebook B [{tag}]\nA hidden content"
 
     async with mcp_client_parametrized:
-        # Connect to the new notebook
-        result = await mcp_client_parametrized.use_notebook("notebook_a", "new.ipynb")
+        # Connect to the new notebook with a kernel so restart_notebook has one to restart
+        result = await mcp_client_parametrized.use_notebook(
+            "notebook_a", "new.ipynb", kernel_id="NEW"
+        )
         logging.debug(f"Connect to notebook A: {result}")
         assert "Successfully activate notebook 'notebook_a'" in result
 
